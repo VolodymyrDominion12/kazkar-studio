@@ -1,0 +1,22 @@
+.PHONY: up down logs test shell migrate migration
+
+up:            ## запустити всю платформу
+	docker compose up --build -d
+
+down:
+	docker compose down
+
+logs:
+	docker compose logs -f api worker
+
+test:          ## тести всередині контейнера
+	docker compose run --rm api sh -c "pip install -q pytest pytest-asyncio aiosqlite 'moto[server]' && cd /code && pytest -q"
+
+shell:
+	docker compose exec api bash
+
+migrate:       ## застосувати міграції БД
+	docker compose exec api alembic upgrade head
+
+migration:     ## нова міграція: make migration m="add shots table"
+	docker compose exec api alembic revision --autogenerate -m "$(m)"

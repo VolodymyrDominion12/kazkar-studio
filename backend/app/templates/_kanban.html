@@ -1,0 +1,38 @@
+{# Канбан етапів серії (specs/001 T7). Оновлюється HTMX-ом цілком. #}
+<div id="kanban">
+  <style>
+    .kanban { display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:10px; }
+    .col { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px;
+           display:flex; flex-direction:column; gap:8px; border-top:4px solid #ddd; }
+    .col.approved { border-top-color:var(--ok); }
+    .col.draft { border-top-color:var(--draft); }
+    .col.review { border-top-color:var(--review); }
+    .col.locked { opacity:.6; }
+    .col .num { color:var(--muted); font-size:12px; }
+    .col .name { font-weight:600; }
+    .col .actions { display:flex; gap:6px; flex-wrap:wrap; margin-top:auto; }
+    .col button { font-size:13px; padding:4px 8px; }
+  </style>
+  {% if error %}<p class="err" role="alert">⚠️ {{ error }}</p>{% endif %}
+  <div class="kanban">
+    {% for s in stages %}
+    <div class="col {{ s.status }} {% if not s.can_start and s.status != 'approved' %}locked{% endif %}">
+      <span class="num">{{ loop.index0 }}{% if s.stage == 'shorts' %} · необов'язковий{% endif %}</span>
+      <span class="name">{{ s.title }}</span>
+      <span class="st {{ s.status }}">{{ status_titles[s.status] }}</span>
+      {% if not s.can_start and s.status != 'approved' %}<span class="meta">🔒 чекає попередніх етапів</span>{% endif %}
+      <div class="actions">
+        {% if s.status != 'approved' %}
+        <button hx-post="/episodes/{{ ep.id }}/stages/{{ s.stage }}/approve"
+                hx-target="#kanban" hx-swap="outerHTML"
+                {% if not s.can_start %}disabled{% endif %}>Затвердити</button>
+        {% endif %}
+        {% if s.status in ('approved', 'review') %}
+        <button class="ghost" hx-post="/episodes/{{ ep.id }}/stages/{{ s.stage }}/reopen"
+                hx-target="#kanban" hx-swap="outerHTML">Повернути</button>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</div>

@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Серія {{ ep.number }} — {{ ep.series.title }}{% endblock %}
+{% block content %}
+  <div class="crumbs">
+    <a href="/">Проєкти</a> / <a href="/series/{{ ep.series.id }}">{{ ep.series.title }}</a> / Серія {{ ep.number }}
+  </div>
+  <h2>Серія {{ ep.number }}: {{ ep.title }}</h2>
+  <p class="meta">{{ ep.target_duration_s }} с · {{ ep.aspect }}</p>
+  {% include "_kanban.html" %}
+{% endblock %}

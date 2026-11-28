@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block content %}
+  <section class="card">
+    <strong>Новий серіал</strong>
+    <form hx-post="/api/v1/series" hx-ext="json-enc" hx-on::after-request="location.reload()">
+      <input name="title" placeholder="Назва, напр. «Пригоди Їжачка»" required>
+      <select name="style_preset">
+        {% for value, label in styles.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+      </select>
+      <select name="audience_age">
+        <option>0-3</option><option selected>4-7</option><option>8-12</option>
+      </select>
+      <select name="default_aspect">
+        <option value="16:9">16:9 серії</option><option value="9:16">9:16 Shorts</option>
+      </select>
+      <button>Створити</button>
+    </form>
+  </section>
+
+  {% for s in series %}
+  <section class="card">
+    <strong><a href="/series/{{ s.id }}">{{ s.title }}</a></strong>
+    <span class="meta">· {{ styles.get(s.style_preset, s.style_preset) }} · вік {{ s.audience_age }} · {{ s.default_aspect }}</span>
+    {% for ep in s.episodes %}
+      {% set st = statuses[ep.id] %}
+      <div class="meta"><a href="/episodes/{{ ep.id }}">Серія {{ ep.number }}: {{ ep.title }}</a> ({{ ep.target_duration_s }} с)</div>
+      <div class="stages">
+        {% for stage in stage_order %}
+          <span class="st {{ st.get(stage.value, '') }}">{{ titles[stage] }}</span>
+        {% endfor %}
+      </div>
+    {% endfor %}
+    <form hx-post="/api/v1/series/{{ s.id }}/episodes" hx-ext="json-enc"
+          hx-on::after-request="location.reload()">
+      <input name="title" placeholder="Назва серії" required>
+      <button>+ Серія</button>
+    </form>
+  </section>
+  {% else %}
+  <p class="meta">Поки що немає серіалів. Створи перший 👆</p>
+  {% endfor %}
+{% endblock %}

@@ -1,0 +1,9 @@
+README.md
+pyproject.toml
+kazkar_studio.egg-info/PKG-INFO
+kazkar_studio.egg-info/SOURCES.txt
+kazkar_studio.egg-info/dependency_links.txt
+kazkar_studio.egg-info/requires.txt
+kazkar_studio.egg-info/top_level.txt
+tests/test_fake_providers.py
+tests/test_pipeline_stages.py

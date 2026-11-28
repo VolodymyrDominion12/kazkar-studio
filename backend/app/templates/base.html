@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Казкар Студія{% endblock %}</title>
+  <script src="https://unpkg.com/htmx.org@2.0.3"></script>
+  <style>
+    :root { --bg:#fbf7f0; --ink:#2b2622; --muted:#8a7f74; --ok:#3f8f5a; --draft:#d9a441;
+            --review:#c97a3a; --line:#e7dfd3; --err:#b8443a; --card:#fff; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+    a { color:inherit; }
+    header { padding:16px 28px; border-bottom:1px solid var(--line); display:flex; gap:24px;
+             align-items:baseline; flex-wrap:wrap; }
+    header h1 { margin:0; font-size:22px; }
+    header h1 a { text-decoration:none; }
+    nav a { color:var(--muted); margin-right:16px; text-decoration:none; }
+    main { padding:24px 28px; max-width:1200px; }
+    h2 { margin:0 0 4px; }
+    h3 { margin:0 0 10px; font-size:17px; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:12px;
+            padding:16px 20px; margin-bottom:16px; }
+    .meta { color:var(--muted); font-size:14px; }
+    .crumbs { font-size:14px; color:var(--muted); margin-bottom:12px; }
+    .crumbs a { color:var(--muted); }
+    .stages { display:flex; gap:4px; margin:8px 0 14px; flex-wrap:wrap; }
+    .st { font-size:12px; padding:3px 8px; border-radius:20px; background:#eee; }
+    .st.approved { background:var(--ok); color:#fff; }
+    .st.draft { background:var(--draft); color:#fff; }
+    .st.review { background:var(--review); color:#fff; }
+    form { display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; align-items:flex-start; }
+    form.stack { flex-direction:column; align-items:stretch; }
+    input, select, button, textarea { font:inherit; padding:6px 10px; border:1px solid var(--line);
+                                      border-radius:8px; background:#fff; color:var(--ink); }
+    textarea { min-height:70px; resize:vertical; width:100%; }
+    button { background:var(--ink); color:#fff; cursor:pointer; }
+    button.ghost { background:transparent; color:var(--ink); }
+    button.danger { background:transparent; color:var(--err); border-color:var(--err); }
+    button:disabled { opacity:.4; cursor:not-allowed; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:12px; }
+    .item { border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+    .item summary { cursor:pointer; font-weight:600; }
+    .err { color:var(--err); font-size:14px; }
+  </style>
+</head>
+<body>
+<header>
+  <h1><a href="/">🦔 Казкар Студія</a></h1>
+  <nav>
+    <a href="/">Проєкти</a><a href="/docs">API</a>
+    <span class="meta">Бюджет · Черга · Налаштування: скоро (specs 006, 010)</span>
+  </nav>
+</header>
+<main>
+{% block content %}{% endblock %}
+</main>
+<script src="https://unpkg.com/htmx-ext-json-enc@2.0.1/json-enc.js"></script>
+</body>
+</html>

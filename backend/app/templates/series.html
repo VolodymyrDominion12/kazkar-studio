@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}{{ s.title }} — Казкар Студія{% endblock %}
+{% block content %}
+  <div class="crumbs"><a href="/">Проєкти</a> / {{ s.title }}</div>
+  <h2>📖 Біблія серіалу «{{ s.title }}»</h2>
+  <p class="meta">{{ styles.get(s.style_preset, s.style_preset) }} · вік {{ s.audience_age }} · {{ s.default_aspect }}</p>
+
+  <section class="card">
+    <h3>Світ і стиль</h3>
+    <form class="stack" hx-patch="/api/v1/series/{{ s.id }}" hx-ext="json-enc"
+          hx-on::after-request="if(event.detail.successful) location.reload()">
+      <input name="title" value="{{ s.title }}" required>
+      <div style="display:flex; gap:8px; flex-wrap:wrap">
+        <select name="style_preset">
+          {% for value, label in styles.items() %}
+            <option value="{{ value }}" {% if value == s.style_preset %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        <select name="audience_age">
+          {% for a in ["0-3", "4-7", "8-12"] %}
+            <option {% if a == s.audience_age %}selected{% endif %}>{{ a }}</option>
+          {% endfor %}
+        </select>
+        <select name="default_aspect">
+          <option value="16:9" {% if s.default_aspect == "16:9" %}selected{% endif %}>16:9 серії</option>
+          <option value="9:16" {% if s.default_aspect == "9:16" %}selected{% endif %}>9:16 Shorts</option>
+        </select>
+      </div>
+      <textarea name="world_bible_md" rows="6"
+                placeholder="Світ, тон, правила: де живуть герої, чого в цьому світі не буває…">{{ s.world_bible_md }}</textarea>
+      <div><button>Зберегти</button></div>
+    </form>
+  </section>
+
+  <section class="card">
+    <h3>🦔 Персонажі</h3>
+    <div class="grid">
+      {% for c in s.characters %}
+      <details class="item">
+        <summary>{{ c.name }}</summary>
+        <form class="stack" hx-patch="/api/v1/characters/{{ c.id }}" hx-ext="json-enc"
+              hx-on::after-request="if(event.detail.successful) location.reload()">
+          <input name="name" value="{{ c.name }}" required>
+          <textarea name="look_md" placeholder="Зовнішність (фіксовані деталі)">{{ c.look_md }}</textarea>
+          <textarea name="personality_md" placeholder="Характер і манера руху">{{ c.personality_md }}</textarea>
+          <div style="display:flex; gap:8px">
+            <button>Зберегти</button>
+            <button type="button" class="danger" hx-delete="/api/v1/characters/{{ c.id }}"
+                    hx-confirm="Видалити персонажа «{{ c.name }}»?"
+                    hx-on::after-request="location.reload()">Видалити</button>
+          </div>
+        </form>
+      </details>
+      {% else %}
+      <p class="meta">Ще немає персонажів.</p>
+      {% endfor %}
+    </div>
+    <form class="stack" hx-post="/api/v1/series/{{ s.id }}/characters" hx-ext="json-enc"
+          hx-on::after-request="if(event.detail.successful) location.reload()">
+      <input name="name" placeholder="Ім'я, напр. Їжачок Колючка" required>
+      <textarea name="look_md" placeholder="Зовнішність: колір, одяг, деталі, які не змінюються"></textarea>
+      <textarea name="personality_md" placeholder="Характер і манера руху"></textarea>
+      <div><button>+ Персонаж</button></div>
+    </form>
+  </section>
+
+  <section class="card">
+    <h3>🌳 Локації</h3>
+    <div class="grid">
+      {% for l in s.locations %}
+      <details class="item">
+        <summary>{{ l.name }}</summary>
+        <form class="stack" hx-patch="/api/v1/locations/{{ l.id }}" hx-ext="json-enc"
+              hx-on::after-request="if(event.detail.successful) location.reload()">
+          <input name="name" value="{{ l.name }}" required>
+          <textarea name="description_md" placeholder="Опис, світло, фіксовані деталі">{{ l.description_md }}</textarea>
+          <div style="display:flex; gap:8px">
+            <button>Зберегти</button>
+            <button type="button" class="danger" hx-delete="/api/v1/locations/{{ l.id }}"
+                    hx-confirm="Видалити локацію «{{ l.name }}»?"
+                    hx-on::after-request="location.reload()">Видалити</button>
+          </div>
+        </form>
+      </details>
+      {% else %}
+      <p class="meta">Ще немає локацій.</p>
+      {% endfor %}
+    </div>
+    <form class="stack" hx-post="/api/v1/series/{{ s.id }}/locations" hx-ext="json-enc"
+          hx-on::after-request="if(event.detail.successful) location.reload()">
+      <input name="name" placeholder="Назва, напр. Нора під дубом" required>
+      <textarea name="description_md" placeholder="Опис, світло, фіксовані деталі"></textarea>
+      <div><button>+ Локація</button></div>
+    </form>
+  </section>
+
+  <section class="card">
+    <h3>🎬 Серії</h3>
+    {% for ep in s.episodes %}
+      <div><a href="/episodes/{{ ep.id }}">Серія {{ ep.number }}: {{ ep.title }}</a>
+        <span class="meta">({{ ep.target_duration_s }} с, {{ ep.aspect }})</span></div>
+    {% else %}
+      <p class="meta">Ще немає серій.</p>
+    {% endfor %}
+    <form hx-post="/api/v1/series/{{ s.id }}/episodes" hx-ext="json-enc"
+          hx-on::after-request="if(event.detail.successful) location.reload()">
+      <input name="title" placeholder="Назва серії" required>
+      <input name="target_duration_s" type="number" min="5" value="60" style="width:90px" title="Тривалість, с">
+      <button>+ Серія</button>
+    </form>
+  </section>
+{% endblock %}
