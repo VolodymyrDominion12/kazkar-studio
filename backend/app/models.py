@@ -29,6 +29,9 @@ class Series(Base):
     audience_age: Mapped[str] = mapped_column(String(10), default="4-7")
     default_aspect: Mapped[str] = mapped_column(String(5), default="16:9")
     world_bible_md: Mapped[str] = mapped_column(Text, default="")
+    # spec 008: episodes — звичайні серії; shorts — серіал «тільки Shorts» (усе одразу 9:16)
+    format: Mapped[str] = mapped_column(String(10), default="episodes")
+    subtitle_style: Mapped[dict] = mapped_column(JSON, default=dict)  # FR-008-02: ASS-стиль
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     episodes: Mapped[list["Episode"]] = relationship(
@@ -160,6 +163,7 @@ class Shot(Base):
     branch: Mapped[str] = mapped_column(String(1), default="C")  # A | B | C
     provider_hint: Mapped[str] = mapped_column(String(50), default="")
     status: Mapped[str] = mapped_column(String(20), default="draft")
+    favorite: Mapped[bool] = mapped_column(Boolean, default=False)  # US-008-01: «улюблене»
 
     episode: Mapped[Episode] = relationship(back_populates="shots")
     scene: Mapped[Scene | None] = relationship(back_populates="shots")
@@ -252,6 +256,32 @@ class SeriesTemplate(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     __table_args__ = (UniqueConstraint("series_id", "kind", name="uq_series_templates_kind"),)
+
+
+class Short(Base):
+    """Spec 008: вертикальний фрагмент серії. start/end — у часі фінального рендера."""
+
+    __tablename__ = "shorts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    episode_id: Mapped[int] = mapped_column(ForeignKey("episodes.id", ondelete="CASCADE"))
+    title: Mapped[str] = mapped_column(String(200), default="")
+    start_s: Mapped[float] = mapped_column(Float, default=0.0)
+    end_s: Mapped[float] = mapped_column(Float, default=0.0)
+    crop: Mapped[list] = mapped_column(JSON, default=list)  # FR-008-01: [{t, x}]
+    subtitles: Mapped[bool] = mapped_column(Boolean, default=True)
+    endcard_text: Mapped[str] = mapped_column(String(200), default="")
+    endcard_s: Mapped[float] = mapped_column(Float, default=3.0)
+    # FR-008-03: повна серія та її ролик на YouTube (relatedVideo)
+    related_episode_id: Mapped[int | None] = mapped_column(
+        ForeignKey("episodes.id", ondelete="SET NULL"), nullable=True)
+    related_video: Mapped[str] = mapped_column(String(200), default="")
+    source: Mapped[str] = mapped_column(String(20), default="manual")  # suggested|manual|whole
+    score: Mapped[float] = mapped_column(Float, default=0.0)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id", ondelete="SET NULL"),
+                                                 nullable=True)
+    rendered: Mapped[dict] = mapped_column(JSON, default=dict)  # fingerprint, тривалість, LUFS
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class Render(Base):

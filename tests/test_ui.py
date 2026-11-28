@@ -390,3 +390,47 @@ async def test_assembly_page_flow(client, series):  # spec 007, T7
     page = (await client.get(f"/series/{sid}")).text
     assert "Шаблони серіалу" in page and "warm.cube" in page
     assert (await client.post(f"/series/{sid}/templates/lut/delete")).headers.get("HX-Refresh")
+
+
+async def test_shorts_page_flow(client, series, monkeypatch):  # spec 008, T6
+    from app.config import get_settings
+    from test_api_shorts import assembled
+
+    monkeypatch.setenv("SHORTS_MIN_S", "2")
+    get_settings.cache_clear()
+    data = await assembled(client, series)
+    ep, c = data["ep"], data["shots"]["C"]
+    page = (await client.get(f"/episodes/{ep}/shorts")).text
+    assert "🔒 Shorts відкриваються" in page and "📱 Shorts" in page
+    await _approve(client, ep, "assembly")
+
+    r = await client.post(f"/shots/{c['id']}/favorite", data={"favorite": "1"})
+    assert r.headers.get("HX-Refresh") == "true"
+    r = await client.post(f"/episodes/{ep}/shorts/suggest")
+    assert r.headers.get("HX-Refresh") == "true"
+    page = (await client.get(f"/episodes/{ep}/shorts")).text
+    assert "★ " + c["code"] in page and "✨ пропозиція" in page and "Повна серія на каналі" in page
+    shorts = (await client.get(f"/api/v1/episodes/{ep}/shorts")).json()["shorts"]
+    sid = shorts[0]["id"]
+    assert "пізніше" in (await client.post(f"/shorts/{sid}/edit",
+                                           data={"start_s": "3", "end_s": "1"})).text
+    r = await client.post(f"/shorts/{sid}/edit", data={
+        "title": "Ранок", "start_s": "0", "end_s": "4", "subtitles": "1",
+        "endcard_text": "Повна серія на каналі", "endcard_s": "2", "related_video": "",
+        "t": ["0", "3"], "x": ["20", "80,5"]})
+    assert r.headers.get("HX-Refresh") == "true"
+    s = (await client.get(f"/api/v1/episodes/{ep}/shorts")).json()["shorts"]
+    assert next(x for x in s if x["id"] == sid)["crop"] == [{"t": 0.0, "x": 0.2},
+                                                           {"t": 3.0, "x": 0.805}]
+    r = await client.post(f"/shorts/{sid}/render")
+    assert "Рендер Short" in r.text and "готово" in r.text
+    page = (await client.get(f"/episodes/{ep}/shorts")).text
+    assert "відрендерено" in page and "Затвердити Shorts" in page
+    r = await client.post(f"/episodes/{ep}/shorts/new", data={"start_s": "0", "end_s": "999"})
+    assert "за межі" in r.text
+    r = await client.post(f"/series/{series['id']}/subtitle-style",
+                          data={"color": "#FFEE00", "size": "90", "bold": "1"})
+    assert r.headers.get("HX-Refresh") == "true"
+    assert "#FFEE00" in (await client.get(f"/series/{series['id']}")).text
+    assert "застарів" in (await client.get(f"/episodes/{ep}/shorts")).text  # стиль змінився
+    get_settings.cache_clear()

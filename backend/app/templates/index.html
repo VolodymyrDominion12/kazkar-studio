@@ -13,6 +13,9 @@
       <select name="default_aspect">
         <option value="16:9">16:9 серії</option><option value="9:16">9:16 Shorts</option>
       </select>
+      <select name="format" title="US-008-03: серіал «тільки Shorts» — усе одразу 9:16">
+        <option value="episodes">повні серії</option><option value="shorts">тільки Shorts</option>
+      </select>
       <button>Створити</button>
     </form>
   </section>
@@ -20,7 +23,7 @@
   {% for s in series %}
   <section class="card">
     <strong><a href="/series/{{ s.id }}">{{ s.title }}</a></strong>
-    <span class="meta">· {{ styles.get(s.style_preset, s.style_preset) }} · вік {{ s.audience_age }} · {{ s.default_aspect }}</span>
+    <span class="meta">· {{ styles.get(s.style_preset, s.style_preset) }} · вік {{ s.audience_age }} · {{ s.default_aspect }}{% if s.format == 'shorts' %} · 📱 тільки Shorts{% endif %}</span>
     {% for ep in s.episodes %}
       {% set st = statuses[ep.id] %}
       <div class="meta"><a href="/episodes/{{ ep.id }}">Серія {{ ep.number }}: {{ ep.title }}</a> ({{ ep.target_duration_s }} с)</div>

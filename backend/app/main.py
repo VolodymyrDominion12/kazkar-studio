@@ -10,6 +10,7 @@ from app.api import (
     ledger,
     script,
     series,
+    shorts,
     storyboard,
     ui,
     voice,
@@ -40,6 +41,7 @@ app.include_router(storyboard.router)
 app.include_router(ledger.router)
 app.include_router(generation.router)
 app.include_router(assembly.router)
+app.include_router(shorts.router)
 app.include_router(ui.router)
 
 

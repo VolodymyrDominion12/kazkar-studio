@@ -17,6 +17,7 @@ from app.api import generation as generation_api
 from app.api import ledger as ledger_api
 from app.api import script as script_api
 from app.api import series as series_api
+from app.api import shorts as shorts_api
 from app.api import storyboard as storyboard_api
 from app.api import voice as voice_api
 from app.api.series import check_stage_artifacts, load_statuses, save_statuses, stages_out
@@ -69,7 +70,7 @@ JOB_KIND_UA = {"script.generate": "Генерація сценарію", "shotli
                "animatic.render": "Збірка аніматика", "generation.shots": "Генерація руху",
                "assembly.music": "Генерація музики", "assembly.sfx": "Фолі-звуки",
                "assembly.post": "Постобробка дублів", "assembly.render": "Фінальний рендер",
-               "assembly.export": "Експорт у DaVinci Resolve"}
+               "assembly.export": "Експорт у DaVinci Resolve", "shorts.render": "Рендер Short"}
 BRANCH_UA = {"A": "A · діалог", "B": "B · рух", "C": "C · спокійний план"}
 
 STATUS_TITLES_UA = {
@@ -816,3 +817,124 @@ async def template_upload_ui(series_id: int, kind: str, request: Request,
 async def template_delete_ui(series_id: int, kind: str, request: Request,
                              db: AsyncSession = Depends(get_session)):
     return await _refresh_or_error(request, assembly_api.delete_template(series_id, kind, db))
+
+
+# --- Spec 008: Shorts ------------------------------------------------------------------------
+
+@router.get("/episodes/{episode_id}/shorts")
+async def shorts_page(episode_id: int, request: Request, db: AsyncSession = Depends(get_session)):
+    from app.models import Shot
+
+    ep = await _episode_or_404(db, episode_id)
+    statuses = await load_statuses(db, episode_id)
+    data = await shorts_api.shorts_out(db, ep)
+    shots = (await db.scalars(select(Shot).where(Shot.episode_id == episode_id)
+                              .order_by(Shot.order))).all()
+    await db.commit()
+    return _render(request, "shorts.html", {
+        "ep": ep, "data": data, "shots": shots,
+        "can_edit": pl.can_start(pl.Stage.SHORTS, statuses),
+        "shorts_status": statuses[pl.Stage.SHORTS],
+        "assembly_status": statuses[pl.Stage.ASSEMBLY],
+    })
+
+
+@router.post("/episodes/{episode_id}/shorts/suggest")
+async def shorts_suggest_ui(episode_id: int, request: Request,
+                            db: AsyncSession = Depends(get_session)):
+    return await _refresh_or_error(request, shorts_api.suggest_shorts(episode_id, db))
+
+
+@router.post("/episodes/{episode_id}/shorts/new")
+async def short_new_ui(episode_id: int, request: Request, start_s: str = Form(""),
+                       end_s: str = Form(""), title: str = Form(""),
+                       db: AsyncSession = Depends(get_session)):
+    from app.schemas import ShortIn
+
+    start, end = _num(start_s), _num(end_s)
+    if start is None or end is None or start < 0 or end <= start:
+        return _render(request, "_job.html", {"job": None,
+                                              "error": "Кінець має бути пізніше за початок"})
+    return await _refresh_or_error(request, shorts_api.create_short(
+        episode_id, ShortIn(title=title.strip()[:200], start_s=start, end_s=end), db))
+
+
+@router.post("/shorts/{short_id}/edit")
+async def short_edit_ui(short_id: int, request: Request, title: str = Form(""),
+                        start_s: str = Form(""), end_s: str = Form(""),
+                        subtitles: str = Form(""), endcard_text: str = Form(""),
+                        endcard_s: str = Form("3"), related_video: str = Form(""),
+                        t: list[str] = Form(default=[]), x: list[str] = Form(default=[]),
+                        db: AsyncSession = Depends(get_session)):
+    """US-008-02: вікно, ключі кропу (x у %), субтитри, плашка, посилання на повну серію."""
+    from app.schemas import CropKey, ShortPatch
+
+    start, end = _num(start_s), _num(end_s)
+    if start is None or end is None or start < 0 or end <= start:
+        return _render(request, "_job.html", {"job": None,
+                                              "error": "Кінець має бути пізніше за початок"})
+    keys = []
+    for tv, xv in zip(t, x, strict=False):
+        tt, xx = _num(tv), _num(xv)
+        if tt is not None and xx is not None:
+            keys.append(CropKey(t=max(tt, 0), x=min(max(xx, 0), 100) / 100))
+    data = ShortPatch(title=title.strip()[:200], start_s=start, end_s=end,
+                      subtitles=bool(subtitles), endcard_text=endcard_text.strip()[:200],
+                      endcard_s=min(max(_num(endcard_s, 3.0) or 0, 0), 10),
+                      related_video=related_video.strip()[:200], crop=keys)
+    return await _refresh_or_error(request, shorts_api.patch_short(short_id, data, db))
+
+
+@router.post("/shorts/{short_id}/render")
+async def short_render_ui(short_id: int, request: Request, db: AsyncSession = Depends(get_session),
+                          runner: jobs.JobRunner = Depends(jobs.get_runner)):
+    return await _job_or_error(request, shorts_api.render(short_id, db, runner))
+
+
+@router.post("/shorts/{short_id}/delete")
+async def short_delete_ui(short_id: int, request: Request,
+                          db: AsyncSession = Depends(get_session)):
+    return await _refresh_or_error(request, shorts_api.delete_short(short_id, db))
+
+
+@router.post("/shots/{shot_id}/favorite")
+async def favorite_ui(shot_id: int, request: Request, favorite: str = Form(""),
+                      db: AsyncSession = Depends(get_session)):
+    from app.schemas import FavoriteIn
+
+    return await _refresh_or_error(request, shorts_api.favorite(
+        shot_id, FavoriteIn(favorite=bool(favorite)), db))
+
+
+@router.post("/episodes/{episode_id}/shorts/approve")
+async def shorts_approve_ui(episode_id: int, request: Request,
+                            db: AsyncSession = Depends(get_session)):
+    return await _refresh_or_error(request, series_api.approve_stage(
+        episode_id, pl.Stage.SHORTS, db))
+
+
+@router.post("/series/{series_id}/subtitle-style")
+async def subtitle_style_ui(series_id: int, request: Request,
+                            db: AsyncSession = Depends(get_session)):
+    """FR-008-02: стиль субтитрів серіалу (порожнє поле — типове значення)."""
+    from pydantic import ValidationError
+
+    from app.schemas import SeriesPatch
+
+    form = await request.form()
+    style = {}
+    for key in ("font", "color", "outline_color", "banner_color", "banner_bg"):
+        if str(form.get(key, "")).strip():
+            style[key] = str(form[key]).strip()
+    for key in ("size", "outline", "banner_size"):
+        v = _num(str(form.get(key, "")))
+        if v is not None:
+            style[key] = int(v)
+    style["bold"] = bool(form.get("bold"))
+    try:
+        data = SeriesPatch(subtitle_style=style)
+    except ValidationError:
+        return _render(request, "_job.html", {"job": None,
+                                              "error": "Перевірте стиль: кольори #RRGGBB, "
+                                                       "розмір 24–160"})
+    return await _refresh_or_error(request, series_api.patch_series(series_id, data, db))

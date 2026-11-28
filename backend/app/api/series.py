@@ -22,6 +22,8 @@ async def list_series(db: AsyncSession = Depends(get_session)):
 @router.post("/series", response_model=SeriesOut, status_code=201)
 async def create_series(data: SeriesIn, db: AsyncSession = Depends(get_session)):
     obj = Series(**data.model_dump())
+    if obj.format == "shorts":  # US-008-03: серіал «тільки Shorts» — усе одразу 9:16
+        obj.default_aspect = "9:16"
     db.add(obj)
     await db.commit()
     await db.refresh(obj)
@@ -43,6 +45,8 @@ async def patch_series(series_id: int, data: SeriesPatch, db: AsyncSession = Dep
         raise HTTPException(404, "Серіал не знайдено")
     for k, v in data.model_dump(exclude_unset=True).items():
         setattr(obj, k, v)
+    if obj.format == "shorts":
+        obj.default_aspect = "9:16"
     await db.commit()
     await db.refresh(obj)
     return obj
@@ -61,13 +65,21 @@ async def create_episode(series_id: int, data: EpisodeIn, db: AsyncSession = Dep
     series = await db.get(Series, series_id)
     if not series:
         raise HTTPException(404, "Серіал не знайдено")
+    if series.format == "shorts":  # US-008-03, FR-008-04
+        from app.shorts.service import limits
+
+        max_s = limits()[1]
+        if data.aspect and data.aspect != "9:16":
+            raise HTTPException(422, "Серіал «тільки Shorts» — лише 9:16")
+        if data.target_duration_s > max_s:
+            raise HTTPException(422, f"Shorts — не довше {max_s:.0f} с")
     last = await db.scalar(select(func.max(Episode.number)).where(Episode.series_id == series_id))
     ep = Episode(
         series_id=series_id,
         number=(last or 0) + 1,
         title=data.title,
         target_duration_s=data.target_duration_s,
-        aspect=data.aspect or series.default_aspect,
+        aspect="9:16" if series.format == "shorts" else data.aspect or series.default_aspect,
     )
     db.add(ep)
     await db.flush()
@@ -138,6 +150,17 @@ async def check_stage_artifacts(db: AsyncSession, episode_id: int, stage: pl.Sta
         from app.assembly.service import final_problem
 
         problem = await final_problem(db, await db.get(Episode, episode_id))
+        if problem:
+            raise pl.GateError(problem)
+        from app.shorts.service import format_problem  # spec 008: ліміт серіалу «тільки Shorts»
+
+        problem = await format_problem(db, await db.get(Episode, episode_id))
+        if problem:
+            raise pl.GateError(problem)
+    if stage == pl.Stage.SHORTS:  # spec 008: свіжі Shorts у межах ліміту
+        from app.shorts.service import shorts_problem
+
+        problem = await shorts_problem(db, await db.get(Episode, episode_id))
         if problem:
             raise pl.GateError(problem)
     if stage == pl.Stage.PUBLISH:  # Конституція ст. 6

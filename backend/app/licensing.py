@@ -20,6 +20,7 @@ from app.models import (
     Provenance,
     ProviderAccount,
     Render,
+    Short,
     Shot,
     Take,
 )
@@ -54,6 +55,8 @@ async def roots(db: AsyncSession, episode_id: int) -> set[int]:
             select(Take.asset_id, Take.post_asset_id).join(Shot, Take.shot_id == Shot.id)
             .where(Shot.episode_id == episode_id, Take.status == "selected"))).all():
         ids.update(x for x in (take_asset, post_asset) if x)
+    ids.update((await db.scalars(select(Short.asset_id).where(  # spec 008
+        Short.episode_id == episode_id, Short.asset_id.is_not(None)))).all())
     ids.update((await db.scalars(select(Frame.asset_id).join(Shot, Frame.shot_id == Shot.id)
                                  .where(Shot.episode_id == episode_id,
                                         Frame.selected.is_(True)))).all())

@@ -3,7 +3,7 @@
 {% block content %}
   <div class="crumbs"><a href="/">Проєкти</a> / {{ s.title }}</div>
   <h2>📖 Біблія серіалу «{{ s.title }}»</h2>
-  <p class="meta">{{ styles.get(s.style_preset, s.style_preset) }} · вік {{ s.audience_age }} · {{ s.default_aspect }}</p>
+  <p class="meta">{{ styles.get(s.style_preset, s.style_preset) }} · вік {{ s.audience_age }} · {{ s.default_aspect }}{% if s.format == 'shorts' %} · 📱 тільки Shorts{% endif %}</p>
 
   <section class="card">
     <h3>Світ і стиль</h3>
@@ -24,6 +24,10 @@
         <select name="default_aspect">
           <option value="16:9" {% if s.default_aspect == "16:9" %}selected{% endif %}>16:9 серії</option>
           <option value="9:16" {% if s.default_aspect == "9:16" %}selected{% endif %}>9:16 Shorts</option>
+        </select>
+        <select name="format" title="US-008-03: «тільки Shorts» — усе одразу 9:16, серії не довші за ліміт Shorts">
+          <option value="episodes" {% if s.format != "shorts" %}selected{% endif %}>повні серії</option>
+          <option value="shorts" {% if s.format == "shorts" %}selected{% endif %}>тільки Shorts</option>
         </select>
       </div>
       <textarea name="world_bible_md" rows="6"
@@ -120,6 +124,24 @@
       </div>
       {% endfor %}
     </div>
+  </section>
+
+  <section class="card" id="subtitles">
+    <h3>💬 Субтитри Shorts <span class="meta">(FR-008-02: ASS-стиль серіалу; порожнє поле — типове значення)</span></h3>
+    {% set st = s.subtitle_style or {} %}
+    <form hx-post="/series/{{ s.id }}/subtitle-style" hx-target="#style-msg" style="align-items:center">
+      <label class="meta">шрифт <input name="font" value="{{ st.font or '' }}" placeholder="DejaVu Sans" style="width:120px"></label>
+      <label class="meta">розмір <input name="size" value="{{ st.size or '' }}" placeholder="78" style="width:50px"></label>
+      <label class="meta"><input type="checkbox" name="bold" value="1" {% if st.get('bold', true) %}checked{% endif %}> жирний</label>
+      <label class="meta">колір <input type="color" name="color" value="{{ st.color or '#FFFFFF' }}"></label>
+      <label class="meta">обведення <input type="color" name="outline_color" value="{{ st.outline_color or '#1E1E1E' }}">
+        <input name="outline" value="{{ st.outline if st.outline is not none else '' }}" placeholder="6" style="width:40px"></label>
+      <label class="meta">плашка <input type="color" name="banner_bg" value="{{ st.banner_bg or '#E8505B' }}">
+        текст <input type="color" name="banner_color" value="{{ st.banner_color or '#FFFFFF' }}">
+        <input name="banner_size" value="{{ st.banner_size or '' }}" placeholder="64" style="width:40px"></label>
+      <button class="ghost">Зберегти стиль</button>
+    </form>
+    <div id="style-msg"></div>
   </section>
 
   <section class="card">

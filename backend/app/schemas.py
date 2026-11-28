@@ -3,6 +3,24 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+HexColor = Annotated[str, Field(pattern=r"^#[0-9A-Fa-f]{6}$")]
+SeriesFormat = Literal["episodes", "shorts"]
+
+
+class SubtitleStyle(BaseModel):
+    """FR-008-02: ASS-стиль субтитрів серіалу (порожні поля — типовий «великий» стиль)."""
+
+    font: str | None = Field(default=None, max_length=80)
+    size: int | None = Field(default=None, ge=24, le=160)
+    bold: bool | None = None
+    color: HexColor | None = None
+    outline_color: HexColor | None = None
+    outline: int | None = Field(default=None, ge=0, le=20)
+    shadow: int | None = Field(default=None, ge=0, le=10)
+    banner_color: HexColor | None = None
+    banner_bg: HexColor | None = None
+    banner_size: int | None = Field(default=None, ge=24, le=140)
+
 
 class SeriesIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
@@ -10,6 +28,13 @@ class SeriesIn(BaseModel):
     audience_age: str = "4-7"
     default_aspect: str = "16:9"
     world_bible_md: str = ""
+    format: SeriesFormat = "episodes"  # US-008-03
+    subtitle_style: dict = {}
+
+    @field_validator("subtitle_style")
+    @classmethod
+    def _style(cls, v: dict) -> dict:
+        return SubtitleStyle(**v).model_dump(exclude_none=True)
 
 
 class SeriesOut(SeriesIn):
@@ -23,9 +48,13 @@ class SeriesPatch(BaseModel):
     audience_age: str | None = None
     default_aspect: str | None = None
     world_bible_md: str | None = None
+    format: SeriesFormat | None = None
+    subtitle_style: dict | None = None
 
-
-HexColor = Annotated[str, Field(pattern=r"^#[0-9A-Fa-f]{6}$")]
+    @field_validator("subtitle_style")
+    @classmethod
+    def _style(cls, v: dict | None) -> dict | None:
+        return None if v is None else SubtitleStyle(**v).model_dump(exclude_none=True)
 
 
 class CharacterIn(BaseModel):
@@ -541,3 +570,66 @@ class TemplateOut(BaseModel):
     duration_s: float
     has_audio: bool
     filename: str
+
+
+# --- Spec 008: Shorts -------------------------------------------------------------------------
+
+class CropKey(BaseModel):
+    t: float = Field(ge=0)  # секунди від початку Short
+    x: float = Field(ge=0, le=1)  # центр рамки 9:16 по ширині кадру
+
+
+class ShortIn(BaseModel):
+    title: str = Field(default="", max_length=200)
+    start_s: float = Field(ge=0)
+    end_s: float = Field(gt=0)
+
+
+class ShortPatch(BaseModel):
+    title: str | None = Field(default=None, max_length=200)
+    start_s: float | None = Field(default=None, ge=0)
+    end_s: float | None = Field(default=None, gt=0)
+    crop: list[CropKey] | None = Field(default=None, max_length=50)
+    subtitles: bool | None = None
+    endcard_text: str | None = Field(default=None, max_length=200)
+    endcard_s: float | None = Field(default=None, ge=0, le=10)
+    related_video: str | None = Field(default=None, max_length=200)  # FR-008-03
+
+
+class ShortOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    episode_id: int
+    title: str
+    start_s: float
+    end_s: float
+    duration_s: float
+    crop: list[dict]
+    subtitles: bool
+    endcard_text: str
+    endcard_s: float
+    related_episode_id: int | None
+    related_video: str
+    source: str
+    score: float
+    reason: str
+    asset_id: int | None
+    status: str  # not_rendered | fresh | stale
+    rendered: dict
+
+
+class ShortsOut(BaseModel):
+    shorts: list[ShortOut]
+    final_render_id: int | None
+    final_asset_id: int | None
+    final_duration_s: float
+    final_aspect: str
+    min_s: float
+    max_s: float
+    series_format: str
+    can_approve: bool
+    problem: str | None
+
+
+class FavoriteIn(BaseModel):
+    favorite: bool = True

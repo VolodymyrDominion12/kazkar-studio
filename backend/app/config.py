@@ -41,6 +41,9 @@ class Settings(BaseSettings):
     fal_upscale_usd_per_s: float = 0.05  # SeedVR2 video → 1080p
     fal_interpolate_usd_per_s: float = 0.01  # RIFE
     comfyui_url: str = ""
+    # Spec 008: тривалість Shorts (FR-008-04). YouTube приймає до 180 с (⚠️ перевіряйте правила)
+    shorts_min_s: float = 15.0
+    shorts_max_s: float = 60.0
 
 
 @lru_cache
