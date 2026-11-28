@@ -44,3 +44,215 @@ async def test_kanban_shows_gate_error(client, episode):
     assert "Спершу затвердіть" in r.text
     stages = (await client.get(f"/api/v1/episodes/{episode['id']}/stages")).json()
     assert stages[7]["status"] == "not_started"
+
+
+# --- Spec 002: сторінки сценарію й таблиці шотів -------------------------------------
+
+async def _approve(client, ep_id, *stages):
+    for s in stages:
+        assert (await client.post(f"/api/v1/episodes/{ep_id}/stages/{s}/approve")).status_code == 200
+
+
+async def test_script_page_locked_until_world_approved(client, episode):
+    r = await client.get(f"/episodes/{episode['id']}/script")
+    assert r.status_code == 200 and "Спершу затвердіть етап «Світ і стиль»" in r.text
+
+
+async def test_script_generate_via_ui_and_job_fragment(client, episode):
+    ep = episode["id"]
+    await _approve(client, ep, "world")
+    r = await client.post(f"/episodes/{ep}/script/generate", data={"idea": "Їжачок і листок"})
+    assert r.status_code == 200 and "Генерація сценарію" in r.text and "готово" in r.text
+    page = (await client.get(f"/episodes/{ep}/script")).text
+    assert "Їжачок і листок" in page and "версія #" in page
+
+    job = (await client.post(f"/api/v1/episodes/{ep}/script/generate",
+                             json={"idea": "Ще одна ідея"})).json()
+    frag = await client.get(f"/jobs/{job['id']}/fragment")
+    assert frag.headers.get("HX-Refresh") == "true"
+
+
+async def test_script_generate_ui_shows_gate_error(client, episode):
+    r = await client.post(f"/episodes/{episode['id']}/script/generate", data={"idea": "Ідея тут"})
+    assert "Спершу затвердіть" in r.text
+
+
+async def test_script_diff_and_age_check_ui(client, episode):
+    ep = episode["id"]
+    url = f"/api/v1/episodes/{ep}/script/versions"
+    a = (await client.post(url, json={"text_md": "Старий рядок"})).json()
+    b = (await client.post(url, json={"text_md": "Новий рядок про кров"})).json()
+    page = (await client.get(f"/episodes/{ep}/script", params={"a": a["id"], "b": b["id"]})).text
+    assert '<span class="del">-Старий рядок</span>' in page
+    assert '<span class="add">+Новий рядок про кров</span>' in page
+
+    r = await client.post(f"/script-versions/{b['id']}/age-check")
+    assert "готово" in r.text
+    page = (await client.get(f"/episodes/{ep}/script")).text
+    assert "Можливо, лячно" in page
+
+
+async def test_shots_page_flow(client, series, episode):
+    ep = episode["id"]
+    page = (await client.get(f"/episodes/{ep}/shots")).text
+    assert "Спершу напишіть" in page
+
+    await client.post(f"/api/v1/episodes/{ep}/script/versions", json={"text_md": "Сцена 1"})
+    await _approve(client, ep, "world", "script")
+    r = await client.post(f"/episodes/{ep}/shots/generate")
+    assert "Розбивка на шоти" in r.text and "готово" in r.text
+
+    page = (await client.get(f"/episodes/{ep}/shots")).text
+    assert "S01_SH01" in page and "S01_SH03" in page and "хронометраж" in page
+
+    shots = (await client.get(f"/api/v1/episodes/{ep}/shots")).json()["shots"]
+    r = await client.post(f"/episodes/{ep}/shots/{shots[1]['id']}/move", data={"direction": "up"})
+    assert r.headers.get("HX-Refresh") == "true"
+    codes = [s["code"] for s in (await client.get(f"/api/v1/episodes/{ep}/shots")).json()["shots"]]
+    assert codes == ["S01_SH02", "S01_SH01", "S01_SH03"]
+
+
+async def test_episode_page_has_tabs(client, episode):
+    page = (await client.get(f"/episodes/{episode['id']}")).text
+    assert f'href="/episodes/{episode["id"]}/script"' in page
+    assert f'href="/episodes/{episode["id"]}/shots"' in page
+
+
+# --- Spec 003: сторінка озвучки -----------------------------------------------------------
+
+async def test_voice_page_flow(client, series, episode):
+    ep = episode["id"]
+    hedge = (await client.post(f"/api/v1/series/{series['id']}/characters",
+                               json={"name": "Їжачок"})).json()
+    page = (await client.get(f"/episodes/{ep}/voice")).text
+    assert "Озвучка відкривається після затвердження" in page
+
+    await client.post(f"/api/v1/episodes/{ep}/script/versions", json={"text_md": "Сцена"})
+    await _approve(client, ep, "world", "script")
+    await client.post(f"/api/v1/episodes/{ep}/shots/generate")
+    await _approve(client, ep, "shotlist")
+    await client.post(f"/api/v1/episodes/{ep}/lines/sync")
+
+    r = await client.post(f"/episodes/{ep}/voice/synthesize")
+    assert "Озвучка серії" in r.text and "готово" in r.text
+    page = (await client.get(f"/episodes/{ep}/voice")).text
+    assert "Ой, вже ранок!" in page and "/api/v1/audio-clips/" in page and "subtitles.srt" in page
+
+    r = await client.post(f"/characters/{hedge['id']}/voice-cast",
+                          data={"provider": "upload", "voice_id": "", "stability": "0,4"})
+    assert r.headers["HX-Refresh"] == "true"
+    casts = (await client.get(f"/api/v1/series/{series['id']}/voice-casts")).json()
+    assert casts[0]["provider"] == "upload" and casts[0]["settings"] == {"stability": 0.4}
+
+    [line] = (await client.get(f"/api/v1/episodes/{ep}/lines")).json()
+    r = await client.post(f"/lines/{line['id']}/synthesize")
+    assert "власним записом" in r.text  # каст «мій запис» → синтез не запускається
+    r = await client.patch(f"/api/v1/lines/{line['id']}", json={"character_id": ""})
+    assert r.json()["character_id"] is None
+
+
+async def test_voice_upload_via_ui(client, series, episode):
+    from app.voice.audio import tone_wav
+
+    ep = episode["id"]
+    await client.post(f"/api/v1/episodes/{ep}/script/versions", json={"text_md": "Сцена"})
+    await _approve(client, ep, "world", "script")
+    await client.post(f"/api/v1/episodes/{ep}/shots/generate")
+    await _approve(client, ep, "shotlist")
+    await client.post(f"/api/v1/episodes/{ep}/lines/sync")
+    [line] = (await client.get(f"/api/v1/episodes/{ep}/lines")).json()
+    r = await client.post(f"/lines/{line['id']}/upload",
+                          files={"file": ("rec.wav", tone_wav(1.0, silence_s=(0.5, 0.5)))})
+    assert "Обробка запису" in r.text and "готово" in r.text
+
+
+# --- Spec 004: картки персонажа й локації ---------------------------------------------------
+
+async def test_character_card_flow(client, series):
+    from app.providers.fake import png
+
+    c = (await client.post(f"/api/v1/series/{series['id']}/characters",
+                           json={"name": "Їжачок"})).json()
+    assert f'href="/characters/{c["id"]}"' in (await client.get(f"/series/{series['id']}")).text
+
+    r = await client.post(f"/characters/{c['id']}/card",
+                          data={"name": "Їжачок", "look_md": "руда шапочка",
+                                "palette": "C0392B, #2E86C1"})
+    assert r.headers["HX-Refresh"] == "true"
+    assert (await client.get(f"/api/v1/characters/{c['id']}")).json()["palette"] == [
+        "#C0392B", "#2E86C1"]
+    r = await client.post(f"/characters/{c['id']}/card", data={"name": "Ї", "palette": "red"})
+    assert r.status_code == 422
+
+    r = await client.post(f"/characters/{c['id']}/portrait", data={"variants": "2"})
+    assert "Портрет героя" in r.text and "готово" in r.text
+    r = await client.post(f"/characters/{c['id']}/refs/upload",
+                          files={"file": ("s.png", png(8, 8, 1), "image/png")})
+    assert r.headers["HX-Refresh"] == "true"
+    r = await client.post(f"/characters/{c['id']}/refs/upload",
+                          files={"file": ("s.gif", b"GIF89a", "image/gif")})
+    assert "PNG" in r.text
+
+    page = (await client.get(f"/characters/{c['id']}")).text
+    assert page.count("/file\" loading=\"lazy\"") == 3 and "Датасет для LoRA" in page
+    assert "#C0392B" in page and "fake-gradient" in page
+
+    refs = (await client.get(f"/api/v1/characters/{c['id']}/refs")).json()
+    await client.patch(f"/api/v1/refs/{refs[0]['id']}", json={"approved": True})
+    r = await client.post(f"/characters/{c['id']}/turnaround",
+                          data={"base_ref_id": str(refs[0]["id"]), "count": "3"})
+    assert "Розгортка ракурсів" in r.text and "готово" in r.text
+    assert "🔄 Розгортка" in (await client.get(f"/characters/{c['id']}")).text
+
+
+async def test_location_card(client, series):
+    loc = (await client.post(f"/api/v1/series/{series['id']}/locations",
+                             json={"name": "Нора", "description_md": "тепле світло"})).json()
+    r = await client.post(f"/locations/{loc['id']}/generate", data={"variants": "2"})
+    assert "Кадри локації" in r.text and "готово" in r.text
+    page = (await client.get(f"/locations/{loc['id']}")).text
+    assert "тепле світло" in page and page.count('loading="lazy"') == 2
+    assert "🔄 Розгортка" not in page
+    assert (await client.get("/locations/999")).status_code == 404
+    assert (await client.post("/shots/1/refs/upload",
+                              files={"file": ("a.png", b"x")})).status_code == 404
+
+
+# --- Spec 005: сторіборд і аніматик ----------------------------------------------------------
+
+async def test_storyboard_page_full_flow(client, series):
+    from app.voice.audio import tone_wav
+
+    sid = series["id"]
+    ep = (await client.post(f"/api/v1/series/{sid}/episodes",
+                            json={"title": "UI", "target_duration_s": 9})).json()["id"]
+    page = (await client.get(f"/episodes/{ep}/storyboard")).text
+    assert "Кадри відкриваються після затвердження" in page and "Збірка відкривається" in page
+
+    await client.post(f"/api/v1/episodes/{ep}/script/versions", json={"text_md": "Сцена"})
+    await _approve(client, ep, "world", "script")
+    await client.post(f"/api/v1/episodes/{ep}/shots/generate")
+    await _approve(client, ep, "shotlist", "voice", "assets")
+
+    r = await client.post(f"/episodes/{ep}/storyboard/frames", data={"variants": "2"})
+    assert "Кадри сторіборду" in r.text and "готово" in r.text
+    frames = (await client.get(f"/api/v1/episodes/{ep}/frames")).json()
+    r = await client.post(f"/frames/{frames[0]['id']}/edit", data={"instruction": "прибери чашку"})
+    assert "Правка кадру" in r.text and "готово" in r.text
+    assert "Опишіть правку" in (await client.post(f"/frames/{frames[0]['id']}/edit",
+                                                  data={"instruction": ""})).text
+    page = (await client.get(f"/episodes/{ep}/storyboard")).text
+    assert "правка: «прибери чашку»" in page and "✓ обрано" in page
+
+    r = await client.post(f"/episodes/{ep}/music", files={"file": ("m.wav", tone_wav(0.5))})
+    assert r.headers["HX-Refresh"] == "true"
+    await _approve(client, ep, "storyboard")
+    r = await client.post(f"/episodes/{ep}/animatic/approve")
+    assert "зберіть аніматик" in r.text
+    r = await client.post(f"/episodes/{ep}/animatic/render")
+    assert "Збірка аніматика" in r.text and "готово" in r.text
+    page = (await client.get(f"/episodes/{ep}/storyboard")).text
+    assert "<video" in page and "Затвердити аніматик" in page and "m.wav" in page
+    r = await client.post(f"/episodes/{ep}/animatic/approve")
+    assert r.headers["HX-Refresh"] == "true"
+    assert "Генерація руху» відкрито" in (await client.get(f"/episodes/{ep}/storyboard")).text

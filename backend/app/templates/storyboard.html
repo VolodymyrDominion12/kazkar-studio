@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% block title %}Сторіборд — серія {{ ep.number }}{% endblock %}
+{% block content %}
+  {% set tab = 'storyboard' %}
+  {% include "_episode_nav.html" %}
+
+  <section class="card">
+    <h3>🎞️ Аніматик <span class="st {{ animatic_status }}">{{ status_titles[animatic_status] }}</span></h3>
+    {% if status.render %}
+      <video controls preload="metadata" src="/api/v1/renders/{{ status.render.id }}/file"
+             style="width:100%; max-width:{{ '420px' if ep.aspect == '9:16' else '860px' }}; border-radius:10px; background:#000"></video>
+      <p class="meta">Збірка #{{ status.render.id }} · {{ status.render.duration_s }} с ·
+        гілка C готова як фінальний план для {{ status.render.final_ready|length }} шотів (FR-005-03)</p>
+      {% if status.render.warnings %}
+        <ul class="warnings">{% for w in status.render.warnings %}<li>⚠️ {{ w }}</li>{% endfor %}</ul>
+      {% endif %}
+    {% endif %}
+
+    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px">
+      {% if can_render %}
+        <button hx-post="/episodes/{{ ep.id }}/animatic/render" hx-target="#animatic-job"
+                hx-disabled-elt="this">🎬 {{ 'Перезібрати' if status.render else 'Зібрати' }} аніматик</button>
+      {% endif %}
+      <form hx-post="/episodes/{{ ep.id }}/music" hx-encoding="multipart/form-data" hx-trigger="change"
+            hx-target="#animatic-job" style="margin:0">
+        <label class="upload">🎵 {{ 'Замінити' if music else 'Додати' }} чорнову музику
+          <input type="file" name="file" accept=".mp3,.wav,.m4a,.ogg,.flac" hidden></label>
+      </form>
+      {% if music %}<span class="meta">музика: {{ music_name or ('файл #' ~ music.id) }}</span>{% endif %}
+      {% if status.can_approve and animatic_status != 'approved' %}
+        <button class="approve" hx-post="/episodes/{{ ep.id }}/animatic/approve" hx-target="#animatic-job">
+          ✅ Затвердити аніматик — відкрити генерацію</button>
+      {% endif %}
+    </div>
+    <div id="animatic-job"></div>
+    {% if not can_render %}
+      <p class="meta">🔒 Збірка відкривається після затвердження сторіборду (і всіх попередніх етапів) на <a href="/episodes/{{ ep.id }}">сторінці етапів</a>.</p>
+    {% elif status.problem and status.render %}
+      <p class="err">{{ status.problem }}</p>
+    {% endif %}
+    {% if animatic_status == 'approved' %}
+      <p>🔓 Аніматик затверджено — етап «Генерація руху» відкрито.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h3>🖼️ Сторіборд <span class="st {{ storyboard_status }}">{{ status_titles[storyboard_status] }}</span></h3>
+    {% include "_image_models.html" %}
+    {% if can_frames %}
+      <form hx-post="/episodes/{{ ep.id }}/storyboard/frames" hx-target="#frames-job"
+            hx-disabled-elt="find button" style="margin:0">
+        <input type="hidden" name="variants" value="3">
+        <button>✨ Кадри для всіх шотів (3 варіанти)</button>
+        <span class="meta">з затвердженими референсами героїв і локацій (APPROVED_REFS)</span>
+      </form>
+    {% else %}
+      <p class="meta">🔒 Кадри відкриваються після затвердження етапу «Біблія асетів» і попередніх.</p>
+    {% endif %}
+    <div id="frames-job"></div>
+    {% if missing and shots %}
+      <p class="meta">Без обраного кадру: {{ missing|join(', ') }}</p>
+    {% endif %}
+  </section>
+
+  {% for s in shots %}
+  {% set variants = by_shot.get(s.id, []) %}
+  {% set sel = variants|selectattr('selected')|first %}
+  <section class="card">
+    <h3><code>{{ s.code }}</code> <span class="meta">· {{ s.duration_s }} с · {{ s.framing }} · {{ s.camera }} ·
+      {{ branches[s.branch] }}</span></h3>
+    <p style="margin:0 0 8px">{{ s.action }}</p>
+    <div class="frames">
+      {% for f in variants %}
+      <figure class="frame {{ 'on' if f.selected }}">
+        <a href="/api/v1/frames/{{ f.id }}/file" target="_blank"><img src="/api/v1/frames/{{ f.id }}/file" loading="lazy" alt="{{ s.code }} v{{ f.variant }}"
+             style="aspect-ratio:{{ '9/16' if ep.aspect == '9:16' else '16/9' }}"></a>
+        <figcaption>
+          v{{ f.variant }}{% if f.edit_of %} · правка: «{{ f.instruction }}»{% endif %}
+          {% if not f.commercial_ok %}<span class="err">⚠️ некомерційна</span>{% endif %}
+          {% if not f.selected %}
+            <button class="ghost" hx-post="/api/v1/frames/{{ f.id }}/select"
+                    hx-on::after-request="location.reload()">Обрати</button>
+          {% else %}<b>✓ обрано</b>{% endif %}
+        </figcaption>
+      </figure>
+      {% else %}
+        <p class="meta">Кадрів ще немає.</p>
+      {% endfor %}
+    </div>
+    {% if can_frames %}
+    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-start">
+      <form hx-post="/episodes/{{ ep.id }}/storyboard/frames" hx-target="#job-{{ s.id }}"
+            hx-disabled-elt="find button" style="margin:0">
+        <input type="hidden" name="variants" value="1"><input type="hidden" name="shot_id" value="{{ s.id }}">
+        <button class="ghost">+ варіант</button>
+      </form>
+      {% if sel %}
+      <form hx-post="/frames/{{ sel.id }}/edit" hx-target="#job-{{ s.id }}" hx-disabled-elt="find button"
+            style="margin:0; flex:1">
+        <input name="instruction" placeholder="Точкова правка обраного кадру, напр. «прибери чашку»" style="flex:1; min-width:260px">
+        <button class="ghost">✏️ Виправити</button>
+      </form>
+      {% endif %}
+    </div>
+    <div id="job-{{ s.id }}"></div>
+    {% endif %}
+  </section>
+  {% else %}
+    <p class="meta">Спершу створіть <a href="/episodes/{{ ep.id }}/shots">таблицю шотів</a>.</p>
+  {% endfor %}
+  <style>
+    .frames { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:10px; margin-bottom:10px; }
+    .frame { margin:0; border:2px solid var(--line); border-radius:10px; overflow:hidden; background:#fff; }
+    .frame.on { border-color:var(--ok); }
+    .frame img { width:100%; object-fit:cover; display:block; background:#eee; }
+    .frame figcaption { padding:6px 8px; font-size:13px; display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+    .frame figcaption button { font-size:12px; padding:2px 8px; }
+    label.upload { cursor:pointer; padding:6px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+    button.approve { background:var(--ok); border-color:var(--ok); }
+  </style>
+{% endblock %}

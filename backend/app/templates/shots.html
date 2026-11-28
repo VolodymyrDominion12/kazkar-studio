@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}Таблиця шотів — серія {{ ep.number }}{% endblock %}
+{% block content %}
+  {% set tab = 'shots' %}
+  {% include "_episode_nav.html" %}
+
+  <section class="card">
+    <h3>🎬 Таблиця шотів <span class="st {{ shotlist_status }}">{{ status_titles[shotlist_status] }}</span></h3>
+    {% if can_generate and has_script %}
+      <button hx-post="/episodes/{{ ep.id }}/shots/generate" hx-target="#shots-job"
+              hx-disabled-elt="this"
+              {% if shots %}hx-confirm="Згенерувати таблицю заново? Поточні шоти буде замінено."{% endif %}>
+        ✂️ Розбити на шоти</button>
+      <div id="shots-job"></div>
+    {% elif not has_script %}
+      <p class="meta">Спершу напишіть <a href="/episodes/{{ ep.id }}/script">сценарій</a>.</p>
+    {% else %}
+      <p class="meta">🔒 «Розбити на шоти» відкривається після затвердження сценарію на <a href="/episodes/{{ ep.id }}">сторінці етапів</a>.</p>
+    {% endif %}
+
+    {% if shots %}
+    <div class="totals">
+      <div><b>{{ estimate.total_duration_s }} с</b><span class="meta">хронометраж (ціль {{ ep.target_duration_s }} с)</span></div>
+      <div><b>{{ shots|length }}</b><span class="meta">шотів</span></div>
+      <div><b>{{ estimate.by_branch_s.A }} / {{ estimate.by_branch_s.B }} / {{ estimate.by_branch_s.C }} с</b><span class="meta">гілки A / B / C</span></div>
+      <div><b>≈ ${{ '%.2f'|format(estimate.estimated_cost_usd) }}</b>
+        <span class="meta">відео: {{ estimate.paid_duration_s }} с × ${{ estimate.price_per_s }}/с × {{ estimate.take_multiplier }} дублі</span></div>
+    </div>
+    {% endif %}
+  </section>
+
+  {% for scene in scenes %}
+  <section class="card">
+    <h3>Сцена {{ scene.number }}{% if scene.location_id %} · {{ locations.get(scene.location_id, '') }}{% endif %}</h3>
+    <div class="table-wrap">
+    <table class="shots">
+      <thead><tr><th>Код</th><th>с</th><th>План</th><th>Дія</th><th>Камера</th><th>Репліка</th>
+        <th>Герої</th><th>Фіксоване / гнучке</th><th>Гілка</th><th></th></tr></thead>
+      <tbody>
+      {% for s in shots if s.scene_id == scene.id %}
+        <tr hx-patch="/api/v1/shots/{{ s.id }}" hx-ext="json-enc" hx-trigger="change"
+            hx-include="this" hx-swap="none">
+          <td><code>{{ s.code }}</code></td>
+          <td><input name="duration_s" type="number" step="0.5" min="0.5" value="{{ s.duration_s }}" style="width:64px"></td>
+          <td><select name="framing">
+            {% for f in framings %}<option {% if f == s.framing %}selected{% endif %}>{{ f }}</option>{% endfor %}
+            {% if s.framing not in framings %}<option selected>{{ s.framing }}</option>{% endif %}
+          </select></td>
+          <td><textarea name="action" rows="2">{{ s.action }}</textarea></td>
+          <td><input name="camera" value="{{ s.camera }}" style="width:120px"></td>
+          <td><textarea name="dialogue" rows="2">{{ s.dialogue }}</textarea></td>
+          <td class="meta">{{ s.characters|map(attribute='name')|join(', ') }}</td>
+          <td><textarea name="fixed_details" rows="1" placeholder="фіксоване">{{ s.fixed_details }}</textarea>
+              <textarea name="flex_details" rows="1" placeholder="гнучке">{{ s.flex_details }}</textarea></td>
+          <td><select name="branch">
+            {% for b, title in branches.items() %}<option value="{{ b }}" {% if b == s.branch %}selected{% endif %}>{{ title }}</option>{% endfor %}
+          </select></td>
+          <td class="row-actions">
+            <button type="button" class="ghost" title="Вище" hx-post="/episodes/{{ ep.id }}/shots/{{ s.id }}/move"
+                    hx-vals='{"direction": "up"}' hx-ext="ignore:json-enc" hx-trigger="click">↑</button>
+            <button type="button" class="ghost" title="Нижче" hx-post="/episodes/{{ ep.id }}/shots/{{ s.id }}/move"
+                    hx-vals='{"direction": "down"}' hx-ext="ignore:json-enc" hx-trigger="click">↓</button>
+            <button type="button" class="danger" title="Видалити" hx-delete="/api/v1/shots/{{ s.id }}"
+                    hx-confirm="Видалити шот {{ s.code }}?" hx-trigger="click"
+                    hx-on::after-request="location.reload()">✕</button>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <form hx-post="/api/v1/scenes/{{ scene.id }}/shots" hx-ext="json-enc"
+          hx-on::after-request="if(event.detail.successful) location.reload()">
+      <input name="action" placeholder="Новий шот: дія" required style="flex:1">
+      <input name="duration_s" type="number" step="0.5" min="0.5" value="4" style="width:70px" title="с">
+      <button>+ Шот</button>
+    </form>
+  </section>
+  {% endfor %}
+  <p class="meta">Зміни в таблиці зберігаються одразу. Код шоту ніколи не змінюється (FR-002-04).</p>
+{% endblock %}

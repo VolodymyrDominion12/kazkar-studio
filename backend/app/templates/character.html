@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}{{ c.name }} — {{ series.title }}{% endblock %}
+{% block content %}
+  <div class="crumbs"><a href="/">Проєкти</a> / <a href="/series/{{ series.id }}">{{ series.title }}</a> / {{ c.name }}</div>
+  <h2>🦔 {{ c.name }}</h2>
+
+  <section class="card">
+    <h3>Картка персонажа</h3>
+    <form class="stack" hx-post="/characters/{{ c.id }}/card" hx-swap="none">
+      <input name="name" value="{{ c.name }}" required>
+      <label class="meta">Зовнішність — фіксовані деталі, які не змінюються між кадрами</label>
+      <textarea name="look_md" rows="3">{{ c.look_md }}</textarea>
+      <label class="meta">Характер і манера руху (додається до промптів руху)</label>
+      <textarea name="personality_md" rows="3">{{ c.personality_md }}</textarea>
+      <label class="meta">Палітра: #RRGGBB через кому
+        {% for col in c.palette %}<span class="swatch" style="background:{{ col }}" title="{{ col }}"></span>{% endfor %}
+      </label>
+      <input name="palette" value="{{ c.palette|join(', ') }}" placeholder="#C0392B, #2E86C1">
+      <div><button>Зберегти</button></div>
+    </form>
+    <p class="meta">🎙️ Голос:
+      {% if cast and cast.provider %}{{ cast.provider }}{% if cast.voice_id %} · {{ cast.voice_id }}{% endif %}
+      {% else %}за замовчуванням{% endif %} — змінюється на сторінці «Озвучка» серії.</p>
+  </section>
+
+  <section class="card">
+    <h3>🖼️ Референси <span class="meta">· затверджено {{ approved|length }} — вони автоматично додаються до кожного кадру з {{ c.name }}</span></h3>
+    {% include "_image_models.html" %}
+    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center">
+      <form hx-post="/characters/{{ c.id }}/portrait" hx-target="#gen-job" hx-disabled-elt="find button" style="margin:0">
+        <input type="hidden" name="variants" value="4">
+        <button>✨ 4 варіанти портрета</button>
+      </form>
+      <form hx-post="/characters/{{ c.id }}/refs/upload" hx-encoding="multipart/form-data"
+            hx-trigger="change" hx-target="#gen-job" style="margin:0">
+        <label class="upload">⬆️ Мій ескіз <input type="file" name="file" accept="image/png,image/jpeg,image/webp" hidden></label>
+      </form>
+    </div>
+    <p class="meta">Порядок: ескіз або портрет → «Затвердити» еталон → «🔄 Розгортка» дає 10 ракурсів у тому ж світлі й костюмі.</p>
+    <div id="gen-job"></div>
+    {% set can_turnaround = true %}{% set owner_id = c.id %}
+    {% include "_gallery.html" %}
+  </section>
+
+  <section class="card">
+    <h3>🧪 Датасет для LoRA <span class="meta">(тренування — у v2)</span></h3>
+    {% if dataset.warnings %}
+      <ul class="warnings">{% for w in dataset.warnings %}<li>⚠️ {{ w }}</li>{% endfor %}</ul>
+    {% else %}
+      <p>✅ {{ dataset.approved }} затверджених кадрів — датасет придатний.</p>
+    {% endif %}
+  </section>
+  <style>label.upload { cursor:pointer; padding:6px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; }</style>
+{% endblock %}

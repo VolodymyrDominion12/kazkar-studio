@@ -82,8 +82,8 @@ def upgrade() -> None:
     sa.Column('episode_id', sa.Integer(), nullable=True),
     sa.Column('job_id', sa.Integer(), nullable=True),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
-    sa.ForeignKeyConstraint(['episode_id'], ['episodes.id'], ),
-    sa.ForeignKeyConstraint(['job_id'], ['jobs.id'], ),
+    sa.ForeignKeyConstraint(['episode_id'], ['episodes.id'], ondelete='SET NULL'),
+    sa.ForeignKeyConstraint(['job_id'], ['jobs.id'], ondelete='SET NULL'),
     sa.PrimaryKeyConstraint('id')
     )
     op.create_table('shots',
@@ -125,7 +125,7 @@ def upgrade() -> None:
     sa.Column('commercial_ok', sa.Boolean(), nullable=False),
     sa.Column('shot_id', sa.Integer(), nullable=True),
     sa.ForeignKeyConstraint(['asset_id'], ['assets.id'], ondelete='CASCADE'),
-    sa.ForeignKeyConstraint(['shot_id'], ['shots.id'], ),
+    sa.ForeignKeyConstraint(['shot_id'], ['shots.id'], ondelete='SET NULL'),
     sa.PrimaryKeyConstraint('asset_id')
     )
     # ### end Alembic commands ###

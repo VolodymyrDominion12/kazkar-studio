@@ -1,4 +1,7 @@
-from pydantic import BaseModel, ConfigDict, Field
+from datetime import datetime
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class SeriesIn(BaseModel):
@@ -22,16 +25,21 @@ class SeriesPatch(BaseModel):
     world_bible_md: str | None = None
 
 
+HexColor = Annotated[str, Field(pattern=r"^#[0-9A-Fa-f]{6}$")]
+
+
 class CharacterIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     look_md: str = ""
     personality_md: str = ""
+    palette: list[HexColor] = Field(default=[], max_length=12)  # FR-004-02
 
 
 class CharacterPatch(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     look_md: str | None = None
     personality_md: str | None = None
+    palette: list[HexColor] | None = Field(default=None, max_length=12)
 
 
 class CharacterOut(CharacterIn):
@@ -82,6 +90,7 @@ class StageOut(BaseModel):
 # Spec 002: структура, яку LLM має повернути при розбивці сценарію на шоти
 class ShotDraft(BaseModel):
     scene: int
+    location: str = ""
     duration_s: float
     framing: str
     action: str
@@ -94,3 +103,264 @@ class ShotDraft(BaseModel):
 
 class ShotListOut(BaseModel):
     shots: list[ShotDraft]
+
+
+# FR-002-06: вікова перевірка сценарію (лише попередження)
+class AgeCheckOut(BaseModel):
+    ok: bool
+    warnings: list[str] = []
+
+
+# --- Spec 002: сценарій і таблиця шотів ------------------------------------------
+
+class IdeaIn(BaseModel):
+    idea: str = Field(min_length=3, max_length=4000)
+
+
+class ScriptVersionIn(BaseModel):
+    text_md: str = Field(min_length=1)
+
+
+class ScriptVersionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    episode_id: int
+    text_md: str
+    source: str
+    idea: str
+    age_check: AgeCheckOut | None
+    created_at: datetime
+
+
+class ScriptDiffOut(BaseModel):
+    a: int
+    b: int
+    diff: str
+
+
+class ShotlistGenerateIn(BaseModel):
+    script_version_id: int | None = None
+
+
+class JobOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    kind: str
+    status: str
+    progress: float
+    error: str
+    result: dict
+    episode_id: int | None
+
+
+class ShotFields(BaseModel):
+    duration_s: float | None = Field(default=None, gt=0, le=60)
+    framing: str | None = None
+    action: str | None = None
+    camera: str | None = None
+    dialogue: str | None = None
+    fixed_details: str | None = None
+    flex_details: str | None = None
+    branch: Literal["A", "B", "C"] | None = None
+    provider_hint: str | None = None
+    status: str | None = None
+    character_ids: list[int] | None = None
+
+
+class ShotOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    code: str
+    order: int
+    scene_id: int | None
+    duration_s: float
+    framing: str
+    action: str
+    camera: str
+    dialogue: str
+    fixed_details: str
+    flex_details: str
+    branch: str
+    provider_hint: str
+    status: str
+    character_ids: list[int] = []
+
+
+class SceneOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    number: int
+    location_id: int | None
+    summary: str
+
+
+class EstimateOut(BaseModel):
+    total_duration_s: float
+    paid_duration_s: float
+    by_branch_s: dict[str, float]
+    price_per_s: float
+    take_multiplier: float
+    estimated_cost_usd: float
+
+
+class ShotTableOut(BaseModel):
+    scenes: list[SceneOut]
+    shots: list[ShotOut]
+    estimate: EstimateOut
+
+
+class ReorderIn(BaseModel):
+    shot_ids: list[int]
+
+
+# --- Spec 003: озвучка ---------------------------------------------------------------
+
+TTSName = Literal["fake", "elevenlabs", "upload"]
+
+
+class VoiceCastIn(BaseModel):
+    provider: TTSName = "fake"
+    voice_id: str = Field(default="", max_length=100)
+    settings: dict = {}
+
+
+class VoiceCastOut(BaseModel):
+    character_id: int
+    character_name: str
+    provider: str | None  # None — голос за замовчуванням
+    voice_id: str
+    settings: dict
+
+
+class LineIn(BaseModel):
+    character_id: int | None = None
+    text: str = Field(min_length=1, max_length=2000)
+    emotion: str = Field(default="", max_length=50)
+
+
+class LinePatch(BaseModel):
+    character_id: int | None = None
+    text: str | None = Field(default=None, min_length=1, max_length=2000)
+    emotion: str | None = Field(default=None, max_length=50)
+    order: int | None = None
+
+    @field_validator("character_id", mode="before")
+    @classmethod
+    def _empty_is_narrator(cls, v):  # HTML-форма надсилає "" для «Оповідача»
+        return None if v == "" else v
+
+
+class ClipOut(BaseModel):
+    id: int
+    take: int
+    selected: bool
+    duration_s: float
+    provider: str
+    commercial_ok: bool
+
+
+class LineOut(BaseModel):
+    id: int
+    shot_id: int
+    shot_code: str
+    character_id: int | None
+    text: str
+    emotion: str
+    order: int
+    duration_s: float | None
+    clips: list[ClipOut]
+
+
+class SynthesizeIn(BaseModel):
+    only_missing: bool = False
+
+
+class NormalizeIn(BaseModel):
+    text: str
+    emotion: str = ""
+
+
+class NormalizeOut(BaseModel):
+    text: str
+    warnings: list[str]
+
+
+# --- Spec 004: біблія асетів ---------------------------------------------------------
+
+class RefOut(BaseModel):
+    id: int
+    character_id: int | None
+    location_id: int | None
+    angle: str
+    background: str
+    approved: bool
+    source: str
+    provider: str
+    model: str
+    commercial_ok: bool
+
+
+class RefPatch(BaseModel):
+    approved: bool | None = None
+    angle: str | None = Field(default=None, max_length=50)
+    background: str | None = Field(default=None, max_length=100)
+
+
+class PortraitIn(BaseModel):
+    variants: int = Field(default=4, ge=1, le=8)
+
+
+class TurnaroundIn(BaseModel):
+    base_ref_id: int
+    count: int = Field(default=10, ge=1, le=20)
+
+
+class DatasetCheckOut(BaseModel):
+    approved: int
+    warnings: list[str]
+
+
+class ImageModelsOut(BaseModel):
+    provider: str
+    models: list[dict]
+
+
+# --- Spec 005: сторіборд і аніматик -------------------------------------------------
+
+class FrameOut(BaseModel):
+    id: int
+    shot_id: int
+    variant: int
+    selected: bool
+    edit_of: int | None
+    instruction: str
+    provider: str
+    commercial_ok: bool
+
+
+class FramesIn(BaseModel):
+    shot_ids: list[int] | None = None
+    variants: int = Field(default=3, ge=1, le=4)
+
+
+class EditIn(BaseModel):
+    instruction: str = Field(min_length=3, max_length=500)
+
+
+class RenderIn(BaseModel):
+    music_asset_id: int | None = None
+
+
+class RenderOut(BaseModel):
+    id: int
+    kind: str
+    duration_s: float
+    created_at: datetime | None
+    warnings: list[str]
+    final_ready: list[int]
+
+
+class AnimaticStatusOut(BaseModel):
+    can_approve: bool
+    problem: str | None
+    render: RenderOut | None

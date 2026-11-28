@@ -29,12 +29,28 @@ class ProviderResult:
     duration_s: float | None = None
 
 
+@dataclass
+class LLMResult[V]:
+    """Відповідь LLM + дані для бюджету (Конституція ст. 4)."""
+
+    value: V
+    provider: str = ""
+    model: str = ""
+    cost_usd: float = 0.0
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
+class LLMError(Exception):
+    """LLM не дала придатної відповіді (відмова, обрізаний вихід, мережа)."""
+
+
 class LLMProvider(Protocol):
     name: str
 
-    async def complete(self, system: str, prompt: str) -> str: ...
+    async def complete(self, system: str, prompt: str) -> LLMResult[str]: ...
 
-    async def structured(self, system: str, prompt: str, schema: type[T]) -> T: ...
+    async def structured(self, system: str, prompt: str, schema: type[T]) -> LLMResult[T]: ...
 
 
 class TTSProvider(Protocol):

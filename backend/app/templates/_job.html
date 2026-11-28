@@ -1,0 +1,13 @@
+{# Прогрес задачі (Конституція ст. 7). Поки задача не завершена — опитує сервер щосекунди. #}
+{% if error %}
+  <p class="err" role="alert">⚠️ {{ error }}</p>
+{% elif job %}
+  <div class="job {{ job.status }}"
+       {% if job.status in ('queued', 'running') %}
+       hx-get="/jobs/{{ job.id }}/fragment" hx-trigger="every 1s" hx-swap="outerHTML"
+       {% endif %}>
+    {% if job.status in ('queued', 'running') %}⏳{% elif job.status == 'done' %}✅{% else %}⚠️{% endif %}
+    {{ job_kinds.get(job.kind, job.kind) }}: {{ job_status.get(job.status, job.status) }}
+    {% if job.status == 'failed' %}<span class="err">— {{ job.error }}</span>{% endif %}
+  </div>
+{% endif %}

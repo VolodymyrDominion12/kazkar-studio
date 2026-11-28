@@ -37,7 +37,7 @@
     <div class="grid">
       {% for c in s.characters %}
       <details class="item">
-        <summary>{{ c.name }}</summary>
+        <summary>{{ c.name }} <a href="/characters/{{ c.id }}" class="meta" onclick="event.stopPropagation()">картка й референси →</a></summary>
         <form class="stack" hx-patch="/api/v1/characters/{{ c.id }}" hx-ext="json-enc"
               hx-on::after-request="if(event.detail.successful) location.reload()">
           <input name="name" value="{{ c.name }}" required>
@@ -69,7 +69,7 @@
     <div class="grid">
       {% for l in s.locations %}
       <details class="item">
-        <summary>{{ l.name }}</summary>
+        <summary>{{ l.name }} <a href="/locations/{{ l.id }}" class="meta" onclick="event.stopPropagation()">кадри →</a></summary>
         <form class="stack" hx-patch="/api/v1/locations/{{ l.id }}" hx-ext="json-enc"
               hx-on::after-request="if(event.detail.successful) location.reload()">
           <input name="name" value="{{ l.name }}" required>

@@ -5,5 +5,9 @@ kazkar_studio.egg-info/SOURCES.txt
 kazkar_studio.egg-info/dependency_links.txt
 kazkar_studio.egg-info/requires.txt
 kazkar_studio.egg-info/top_level.txt
+tests/test_api_bible.py
+tests/test_api_series.py
 tests/test_fake_providers.py
 tests/test_pipeline_stages.py
+tests/test_storage.py
+tests/test_ui.py

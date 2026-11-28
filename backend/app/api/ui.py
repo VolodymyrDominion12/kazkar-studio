@@ -1,17 +1,37 @@
 """Єдиний інтерфейс (Jinja2 + HTMX). Сторінки беруть дані з тих самих моделей, що й REST API."""
 
+import difflib
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.series import load_statuses, save_statuses, stages_out
+from app import jobs
+from app.api import assets as assets_api
+from app.api import bible as bible_api
+from app.api import script as script_api
+from app.api import series as series_api
+from app.api import storyboard as storyboard_api
+from app.api import voice as voice_api
+from app.api.series import check_stage_artifacts, load_statuses, save_statuses, stages_out
 from app.db import get_session
-from app.models import Episode, Series
+from app.models import Character, Episode, Job, Location, Scene, ScriptVersion, Series
 from app.pipeline import stages as pl
+from app.schemas import (
+    CharacterPatch,
+    EditIn,
+    FramesIn,
+    IdeaIn,
+    PortraitIn,
+    SynthesizeIn,
+    TurnaroundIn,
+    VoiceCastIn,
+)
+from app.script import service as script_service
+from app.storyboard import service as storyboard_service
 
 templates = Jinja2Templates(directory=str(Path(__file__).parent.parent / "templates"))
 router = APIRouter(include_in_schema=False)
@@ -22,6 +42,17 @@ STYLE_PRESETS_UA = {
     "cutout": "Паперова аплікація",
     "anime": "Аніме",
 }
+
+JOB_STATUS_UA = {"queued": "у черзі", "running": "виконується", "done": "готово",
+                 "failed": "помилка"}
+JOB_KIND_UA = {"script.generate": "Генерація сценарію", "shotlist.generate": "Розбивка на шоти",
+               "script.age_check": "Перевірка вікової придатності",
+               "voice.synthesize_episode": "Озвучка серії", "voice.synthesize_line": "Озвучка репліки",
+               "voice.process_upload": "Обробка запису", "assets.portrait": "Портрет героя",
+               "assets.turnaround": "Розгортка ракурсів", "assets.location": "Кадри локації",
+               "storyboard.frames": "Кадри сторіборду", "storyboard.edit": "Правка кадру",
+               "animatic.render": "Збірка аніматика"}
+BRANCH_UA = {"A": "A · діалог", "B": "B · рух", "C": "C · спокійний план"}
 
 STATUS_TITLES_UA = {
     pl.Status.NOT_STARTED: "не розпочато",
@@ -34,7 +65,8 @@ STATUS_TITLES_UA = {
 def _render(request: Request, name: str, ctx: dict):
     return templates.TemplateResponse(
         request, name,
-        {"styles": STYLE_PRESETS_UA, "status_titles": STATUS_TITLES_UA, **ctx},
+        {"styles": STYLE_PRESETS_UA, "status_titles": STATUS_TITLES_UA,
+         "job_status": JOB_STATUS_UA, "job_kinds": JOB_KIND_UA, "branches": BRANCH_UA, **ctx},
     )
 
 
@@ -103,8 +135,357 @@ async def episode_stage_action(
     statuses = await load_statuses(db, episode_id)
     error = None
     try:
-        statuses = pl.approve(stage, statuses) if action == "approve" else pl.reopen(stage, statuses)
+        if action == "approve":
+            statuses = pl.approve(stage, statuses)
+            await check_stage_artifacts(db, episode_id, stage)
+        else:
+            statuses = pl.reopen(stage, statuses)
         await save_statuses(db, episode_id, statuses)
     except pl.GateError as e:
         error = str(e)
     return _render(request, "_kanban.html", {"ep": ep, "stages": stages_out(statuses), "error": error})
+
+
+# --- Spec 002: сценарій і таблиця шотів -------------------------------------------
+
+def _diff_lines(a: str, b: str) -> list[tuple[str, str]]:
+    out = []
+    for line in difflib.unified_diff(a.splitlines(), b.splitlines(), lineterm="", n=2):
+        if line.startswith(("---", "+++")):
+            continue
+        kind = {"+": "add", "-": "del", "@": "hunk"}.get(line[:1], "ctx")
+        out.append((kind, line))
+    return out
+
+
+@router.get("/episodes/{episode_id}/script")
+async def script_page(episode_id: int, request: Request, a: int | None = None,
+                      b: int | None = None, db: AsyncSession = Depends(get_session)):
+    ep = await _episode_or_404(db, episode_id)
+    versions = (await db.scalars(select(ScriptVersion).where(ScriptVersion.episode_id == ep.id)
+                                 .order_by(ScriptVersion.id.desc()))).all()
+    by_id = {v.id: v for v in versions}
+    diff = None
+    if a in by_id and b in by_id:
+        diff = _diff_lines(by_id[a].text_md, by_id[b].text_md)
+    statuses = await load_statuses(db, episode_id)
+    return _render(request, "script.html", {
+        "ep": ep, "versions": versions, "current": versions[0] if versions else None,
+        "diff": diff, "a": a, "b": b,
+        "can_generate": pl.can_start(pl.Stage.SCRIPT, statuses),
+        "script_status": statuses[pl.Stage.SCRIPT],
+    })
+
+
+@router.get("/episodes/{episode_id}/shots")
+async def shots_page(episode_id: int, request: Request, db: AsyncSession = Depends(get_session)):
+    ep = await _episode_or_404(db, episode_id)
+    shots = await script_service.episode_shots(db, episode_id)
+    scenes = (await db.scalars(select(Scene).where(Scene.episode_id == ep.id)
+                               .order_by(Scene.number))).all()
+    locations = {lo.id: lo.name for lo in (await db.scalars(
+        select(Location).where(Location.series_id == ep.series_id))).all()}
+    statuses = await load_statuses(db, episode_id)
+    return _render(request, "shots.html", {
+        "ep": ep, "shots": shots, "scenes": scenes, "locations": locations,
+        "estimate": script_service.shots_estimate(shots),
+        "can_generate": pl.can_start(pl.Stage.SHOTLIST, statuses),
+        "shotlist_status": statuses[pl.Stage.SHOTLIST],
+        "has_script": await script_service.latest_version(db, episode_id) is not None,
+        "framings": ["wide", "medium", "close-up", "extreme close-up"],
+    })
+
+
+async def _job_or_error(request: Request, coro):
+    """Запустити задачу через REST-обробник і повернути фрагмент прогресу або помилку."""
+    try:
+        job = await coro
+    except HTTPException as e:
+        return _render(request, "_job.html", {"job": None, "error": e.detail})
+    return _render(request, "_job.html", {"job": job, "error": None})
+
+
+@router.post("/episodes/{episode_id}/script/generate")
+async def script_generate_ui(episode_id: int, request: Request, idea: str = Form(""),
+                             db: AsyncSession = Depends(get_session),
+                             runner: jobs.JobRunner = Depends(jobs.get_runner)):
+    if len(idea.strip()) < 3:
+        return _render(request, "_job.html", {"job": None, "error": "Опишіть ідею хоча б кількома словами"})
+    return await _job_or_error(request, script_api.generate_script(
+        episode_id, IdeaIn(idea=idea.strip()), db, runner))
+
+
+@router.post("/episodes/{episode_id}/shots/generate")
+async def shots_generate_ui(episode_id: int, request: Request,
+                            db: AsyncSession = Depends(get_session),
+                            runner: jobs.JobRunner = Depends(jobs.get_runner)):
+    return await _job_or_error(request, script_api.generate_shots(episode_id, None, db, runner))
+
+
+@router.post("/script-versions/{version_id}/age-check")
+async def age_check_ui(version_id: int, request: Request, db: AsyncSession = Depends(get_session),
+                       runner: jobs.JobRunner = Depends(jobs.get_runner)):
+    return await _job_or_error(request, script_api.check_age(version_id, db, runner))
+
+
+@router.get("/jobs/{job_id}/fragment")
+async def job_fragment(job_id: int, request: Request, db: AsyncSession = Depends(get_session)):
+    job = await db.get(Job, job_id)
+    if not job:
+        raise HTTPException(404)
+    resp = _render(request, "_job.html", {"job": job, "error": None})
+    if job.status == "done":
+        resp.headers["HX-Refresh"] = "true"  # перемалювати сторінку з новими даними
+    return resp
+
+
+@router.post("/episodes/{episode_id}/shots/{shot_id}/move")
+async def move_shot_ui(episode_id: int, shot_id: int, direction: str = Form(...),
+                       db: AsyncSession = Depends(get_session)):
+    """Кнопки ↑/↓: перенумерація без зміни кодів (FR-002-04)."""
+    ids = [s.id for s in await script_service.episode_shots(db, episode_id)]
+    if shot_id not in ids:
+        raise HTTPException(404, "Шот не знайдено")
+    i = ids.index(shot_id)
+    j = i - 1 if direction == "up" else i + 1
+    if 0 <= j < len(ids):
+        ids[i], ids[j] = ids[j], ids[i]
+        await script_service.reorder(db, episode_id, ids)
+        await db.commit()
+    return Response(headers={"HX-Refresh": "true"})
+
+
+# --- Spec 003: озвучка ------------------------------------------------------------------
+
+@router.get("/episodes/{episode_id}/voice")
+async def voice_page(episode_id: int, request: Request, db: AsyncSession = Depends(get_session)):
+    ep = await _episode_or_404(db, episode_id)
+    lines = await voice_api.list_lines(episode_id, db)
+    shots = await script_service.episode_shots(db, episode_id)
+    by_shot: dict[int, list] = {}
+    for ln in lines:
+        by_shot.setdefault(ln.shot_id, []).append(ln)
+    statuses = await load_statuses(db, episode_id)
+    chars = (await db.scalars(select(Character).where(Character.series_id == ep.series_id)
+                              .order_by(Character.id))).all()
+    return _render(request, "voice.html", {
+        "ep": ep, "shots": shots, "by_shot": by_shot, "lines": lines,
+        "characters": {c.id: c.name for c in chars},
+        "casts": await voice_api.list_casts(ep.series_id, db),
+        "providers": await voice_api.voice_providers(),
+        "can_voice": pl.can_start(pl.Stage.VOICE, statuses),
+        "voice_status": statuses[pl.Stage.VOICE],
+        "has_dialogue": any(s.dialogue.strip() for s in shots),
+        "voiced_s": round(sum(ln.duration_s or 0 for ln in lines), 1),
+        "noncommercial": [ln for ln in lines
+                          if any(c.selected and not c.commercial_ok for c in ln.clips)],
+    })
+
+
+@router.post("/characters/{character_id}/voice-cast")
+async def cast_ui(character_id: int, provider: str = Form("fake"), voice_id: str = Form(""),
+                  stability: str = Form(""), speed: str = Form(""),
+                  db: AsyncSession = Depends(get_session)):
+    settings = {}
+    for key, raw in (("stability", stability), ("speed", speed)):
+        try:
+            if raw.strip():
+                settings[key] = float(raw.replace(",", "."))
+        except ValueError:
+            pass
+    try:
+        data = VoiceCastIn(provider=provider, voice_id=voice_id.strip(), settings=settings)
+    except ValueError as e:
+        raise HTTPException(422, "Невідомий провайдер голосу") from e
+    await voice_api.set_cast(character_id, data, db)
+    return Response(headers={"HX-Refresh": "true"})
+
+
+@router.post("/episodes/{episode_id}/voice/synthesize")
+async def voice_synthesize_ui(episode_id: int, request: Request, only_missing: str = Form(""),
+                              db: AsyncSession = Depends(get_session),
+                              runner: jobs.JobRunner = Depends(jobs.get_runner)):
+    return await _job_or_error(request, voice_api.synthesize_episode(
+        episode_id, SynthesizeIn(only_missing=bool(only_missing)), db, runner))
+
+
+@router.post("/lines/{line_id}/synthesize")
+async def line_synthesize_ui(line_id: int, request: Request,
+                             db: AsyncSession = Depends(get_session),
+                             runner: jobs.JobRunner = Depends(jobs.get_runner)):
+    return await _job_or_error(request, voice_api.synthesize_line(line_id, db, runner))
+
+
+@router.post("/lines/{line_id}/upload")
+async def line_upload_ui(line_id: int, request: Request, file: UploadFile = File(...),
+                         db: AsyncSession = Depends(get_session),
+                         runner: jobs.JobRunner = Depends(jobs.get_runner)):
+    return await _job_or_error(request, voice_api.upload_recording(line_id, file, db, runner))
+
+
+# --- Spec 004: картки персонажа й локації ---------------------------------------------
+
+@router.get("/characters/{character_id}")
+async def character_page(character_id: int, request: Request,
+                         db: AsyncSession = Depends(get_session)):
+    c = await db.get(Character, character_id)
+    if not c:
+        raise HTTPException(404, "Персонажа не знайдено")
+    series = await db.get(Series, c.series_id)
+    refs = await assets_api.character_refs(character_id, db)
+    casts = {x.character_id: x for x in await voice_api.list_casts(series.id, db)}
+    return _render(request, "character.html", {
+        "c": c, "series": series, "refs": refs,
+        "approved": [r for r in refs if r.approved],
+        "dataset": await assets_api.dataset_check(character_id, db),
+        "cast": casts.get(c.id), "models": await assets_api.image_models(),
+    })
+
+
+@router.post("/characters/{character_id}/card")
+async def character_card_ui(character_id: int, name: str = Form(...), look_md: str = Form(""),
+                            personality_md: str = Form(""), palette: str = Form(""),
+                            db: AsyncSession = Depends(get_session)):
+    colors = [p.strip() for p in palette.replace(";", ",").split(",") if p.strip()]
+    colors = [x if x.startswith("#") else f"#{x}" for x in colors]
+    try:
+        data = CharacterPatch(name=name.strip(), look_md=look_md, personality_md=personality_md,
+                              palette=colors)
+    except ValueError as e:
+        raise HTTPException(422, "Палітра: кольори у форматі #RRGGBB через кому") from e
+    await bible_api.patch_character(character_id, data, db)
+    return Response(headers={"HX-Refresh": "true"})
+
+
+@router.get("/locations/{location_id}")
+async def location_page(location_id: int, request: Request,
+                        db: AsyncSession = Depends(get_session)):
+    loc = await db.get(Location, location_id)
+    if not loc:
+        raise HTTPException(404, "Локацію не знайдено")
+    return _render(request, "location.html", {
+        "loc": loc, "series": await db.get(Series, loc.series_id),
+        "refs": await assets_api.location_refs(location_id, db),
+        "models": await assets_api.image_models(),
+    })
+
+
+@router.post("/characters/{character_id}/portrait")
+async def portrait_ui(character_id: int, request: Request, variants: int = Form(4),
+                      db: AsyncSession = Depends(get_session),
+                      runner: jobs.JobRunner = Depends(jobs.get_runner)):
+    return await _job_or_error(request, assets_api.portrait(
+        character_id, PortraitIn(variants=max(1, min(variants, 8))), db, runner))
+
+
+@router.post("/characters/{character_id}/turnaround")
+async def turnaround_ui(character_id: int, request: Request, base_ref_id: int = Form(...),
+                        count: int = Form(10), db: AsyncSession = Depends(get_session),
+                        runner: jobs.JobRunner = Depends(jobs.get_runner)):
+    return await _job_or_error(request, assets_api.turnaround(
+        character_id, TurnaroundIn(base_ref_id=base_ref_id, count=max(1, min(count, 20))),
+        db, runner))
+
+
+@router.post("/locations/{location_id}/generate")
+async def location_generate_ui(location_id: int, request: Request, variants: int = Form(4),
+                               db: AsyncSession = Depends(get_session),
+                               runner: jobs.JobRunner = Depends(jobs.get_runner)):
+    return await _job_or_error(request, assets_api.location_generate(
+        location_id, PortraitIn(variants=max(1, min(variants, 8))), db, runner))
+
+
+@router.post("/{owner}/{owner_id}/refs/upload")
+async def ref_upload_ui(owner: str, owner_id: int, request: Request,
+                        file: UploadFile = File(...), db: AsyncSession = Depends(get_session)):
+    if owner not in ("characters", "locations"):
+        raise HTTPException(404)
+    upload = assets_api.upload_character_ref if owner == "characters" \
+        else assets_api.upload_location_ref
+    try:
+        await upload(owner_id, file, db)
+    except HTTPException as e:
+        return _render(request, "_job.html", {"job": None, "error": e.detail})
+    return Response(headers={"HX-Refresh": "true"})
+
+
+# --- Spec 005: сторіборд і аніматик -----------------------------------------------------
+
+@router.get("/episodes/{episode_id}/storyboard")
+async def storyboard_page(episode_id: int, request: Request,
+                          db: AsyncSession = Depends(get_session)):
+    ep = await _episode_or_404(db, episode_id)
+    shots = await script_service.episode_shots(db, episode_id)
+    frames = await storyboard_api.list_frames(episode_id, db)
+    by_shot: dict[int, list] = {}
+    for f in frames:
+        by_shot.setdefault(f.shot_id, []).append(f)
+    statuses = await load_statuses(db, episode_id)
+    music = await storyboard_service.latest_music(db, episode_id)
+    return _render(request, "storyboard.html", {
+        "ep": ep, "shots": shots, "by_shot": by_shot,
+        "can_frames": pl.can_start(pl.Stage.STORYBOARD, statuses),
+        "can_render": pl.can_start(pl.Stage.ANIMATIC, statuses),
+        "storyboard_status": statuses[pl.Stage.STORYBOARD],
+        "animatic_status": statuses[pl.Stage.ANIMATIC],
+        "status": await storyboard_api.animatic_status(episode_id, db),
+        "music": music, "music_name": (await _provenance_filename(db, music)) if music else "",
+        "missing": [s.code for s in shots if not any(f.selected for f in by_shot.get(s.id, []))],
+        "models": await assets_api.image_models(),
+    })
+
+
+async def _provenance_filename(db: AsyncSession, asset) -> str:
+    from app.models import Provenance
+
+    p = await db.get(Provenance, asset.id)
+    return (p.params or {}).get("filename", "") if p else ""
+
+
+@router.post("/episodes/{episode_id}/storyboard/frames")
+async def frames_ui(episode_id: int, request: Request, variants: int = Form(3),
+                    shot_id: int | None = Form(None), db: AsyncSession = Depends(get_session),
+                    runner: jobs.JobRunner = Depends(jobs.get_runner)):
+    data = FramesIn(variants=max(1, min(variants, 4)),
+                    shot_ids=[shot_id] if shot_id else None)
+    return await _job_or_error(request, storyboard_api.generate_frames(episode_id, data, db,
+                                                                       runner))
+
+
+@router.post("/frames/{frame_id}/edit")
+async def frame_edit_ui(frame_id: int, request: Request, instruction: str = Form(""),
+                        db: AsyncSession = Depends(get_session),
+                        runner: jobs.JobRunner = Depends(jobs.get_runner)):
+    if len(instruction.strip()) < 3:
+        return _render(request, "_job.html", {"job": None,
+                                              "error": "Опишіть правку, напр. «прибери чашку»"})
+    return await _job_or_error(request, storyboard_api.edit_frame(
+        frame_id, EditIn(instruction=instruction.strip()), db, runner))
+
+
+@router.post("/episodes/{episode_id}/animatic/render")
+async def render_ui(episode_id: int, request: Request, db: AsyncSession = Depends(get_session),
+                    runner: jobs.JobRunner = Depends(jobs.get_runner)):
+    return await _job_or_error(request, storyboard_api.render_animatic(episode_id, None, db,
+                                                                       runner))
+
+
+@router.post("/episodes/{episode_id}/music")
+async def music_ui(episode_id: int, request: Request, file: UploadFile = File(...),
+                   db: AsyncSession = Depends(get_session)):
+    try:
+        await storyboard_api.upload_music(episode_id, file, db)
+    except HTTPException as e:
+        return _render(request, "_job.html", {"job": None, "error": e.detail})
+    return Response(headers={"HX-Refresh": "true"})
+
+
+@router.post("/episodes/{episode_id}/animatic/approve")
+async def animatic_approve_ui(episode_id: int, request: Request,
+                              db: AsyncSession = Depends(get_session)):
+    """FR-005-04: «Затвердити аніматик» — той самий шлюз, що й у REST."""
+    try:
+        await series_api.approve_stage(episode_id, pl.Stage.ANIMATIC, db)
+    except HTTPException as e:
+        return _render(request, "_job.html", {"job": None, "error": e.detail})
+    return Response(headers={"HX-Refresh": "true"})

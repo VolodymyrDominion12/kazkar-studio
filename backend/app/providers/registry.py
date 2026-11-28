@@ -5,11 +5,14 @@
 
 from app.config import get_settings
 from app.providers import fake
+from app.providers.anthropic_llm import AnthropicLLM
+from app.providers.elevenlabs_tts import ElevenLabsTTS
+from app.providers.fal_image import FalImage
 
 _REGISTRY: dict[str, dict[str, type]] = {
-    "llm": {"fake": fake.FakeLLM},          # TODO spec 002: "anthropic", "openai", "gemini"
-    "tts": {"fake": fake.FakeTTS},          # TODO spec 003: "elevenlabs", "respeecher", "upload"
-    "image": {"fake": fake.FakeImage},      # TODO spec 004: "gemini", "fal_flux_klein", "comfyui"
+    "llm": {"fake": fake.FakeLLM, "anthropic": AnthropicLLM},  # далі: "openai", "gemini"
+    "tts": {"fake": fake.FakeTTS, "elevenlabs": ElevenLabsTTS},  # далі: "respeecher", "piper"
+    "image": {"fake": fake.FakeImage, "fal": FalImage},  # далі: "gemini", "comfyui"
     "video": {"fake": fake.FakeVideo},      # TODO spec 006: "fal_kling", "fal_seedance", "veo", "comfyui_wan22"
 }
 
@@ -21,6 +24,7 @@ _KEY_FOR = {
     "fal_kling": "fal_key",
     "fal_seedance": "fal_key",
     "fal_flux_klein": "fal_key",
+    "fal": "fal_key",
     "comfyui": "comfyui_url",
     "comfyui_wan22": "comfyui_url",
 }
@@ -38,3 +42,17 @@ def get(kind: str, name: str | None = None):
     names = available(kind)
     chosen = name if name in names else next((n for n in names if n != "fake"), "fake")
     return _REGISTRY[kind][chosen]()
+
+
+class ProviderUnavailable(Exception):
+    pass
+
+
+def get_strict(kind: str, name: str):
+    """Саме цей провайдер — без тихого переходу на Fake (напр., голос, обраний автором)."""
+    if name not in _REGISTRY.get(kind, {}):
+        raise ProviderUnavailable(f"Невідомий провайдер {kind}: {name}")
+    if name not in available(kind):
+        env = _KEY_FOR.get(name, "").upper()
+        raise ProviderUnavailable(f"Провайдер {name} не налаштовано: додайте {env} у .env")
+    return _REGISTRY[kind][name]()

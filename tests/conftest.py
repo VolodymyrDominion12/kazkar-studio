@@ -6,9 +6,12 @@ import httpx
 import pytest
 from alembic import command
 from alembic.config import Config
+from moto.server import ThreadedMotoServer
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app import jobs, storage
+from app.config import get_settings
 from app.db import get_session
 from app.main import app
 
@@ -27,8 +30,30 @@ def db_url(tmp_path) -> str:
     return url
 
 
+@pytest.fixture(scope="session")
+def s3_endpoint():
+    """Один локальний S3-сервер (moto) на всю тестову сесію."""
+    server = ThreadedMotoServer(ip_address="127.0.0.1", port=0)
+    server.start()
+    host, port = server.get_host_and_port()
+    yield f"http://{host}:{port}"
+    server.stop()
+
+
 @pytest.fixture
-async def client(db_url):
+def media(s3_endpoint, monkeypatch):
+    monkeypatch.setenv("S3_ENDPOINT", s3_endpoint)
+    monkeypatch.setenv("S3_BUCKET", "test-media")
+    get_settings.cache_clear()
+    storage.client.cache_clear()
+    storage.ensure_bucket()
+    yield storage
+    get_settings.cache_clear()
+    storage.client.cache_clear()
+
+
+@pytest.fixture
+async def client(db_url, media):
     engine = create_async_engine(db_url)
 
     @event.listens_for(engine.sync_engine, "connect")
@@ -42,6 +67,9 @@ async def client(db_url):
             yield s
 
     app.dependency_overrides[get_session] = _session
+    app.state.test_sessions = sessions  # прямий доступ до БД із тестів
+    # Задачі виконуються одразу, без Celery
+    app.dependency_overrides[jobs.get_runner] = lambda: jobs.InlineRunner(sessions)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as c:

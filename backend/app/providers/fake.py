@@ -2,48 +2,108 @@
 
 from typing import ClassVar
 
-from app.providers.base import ProviderResult, T
+from app.providers.base import LLMResult, ProviderResult, T
+
+# Слова, на які реагує фейкова вікова перевірка (справжню робить LLM)
+_SCARY = ("кров", "смерт", "вбив", "збро", "монстр з'їв")
 
 
 class FakeLLM:
+    """Детермінований LLM для тестів і роботи без ключів (AC-002-02)."""
+
     name = "fake-llm"
 
-    async def complete(self, system: str, prompt: str) -> str:
-        return f"[чернетка] {prompt[:200]}"
+    async def complete(self, system: str, prompt: str) -> LLMResult[str]:
+        lines = [ln for ln in prompt.strip().splitlines() if ln.strip()]
+        idea = lines[-1][:300] if lines else "Нова пригода"
+        text = (
+            "# Сцена 1. Нора під дубом — ранок\n\n"
+            f"_Ідея: {idea}_\n\n"
+            "Їжачок прокидається в теплій норі. Сонячний промінь лоскоче йому носа.\n\n"
+            "**Їжачок:** Ой, вже ранок!\n\n"
+            "Їжачок вибігає з нори назустріч новому дню.\n"
+        )
+        return LLMResult(value=text, provider=self.name, model="fake")
 
-    async def structured(self, system: str, prompt: str, schema: type[T]) -> T:
-        # Детермінований результат для тестів (AC-002-02)
-        sample = {
-            "shots": [
-                {"scene": 1, "duration_s": 5, "framing": "wide",
-                 "action": "Їжачок прокидається в норі", "camera": "slow push-in"},
-                {"scene": 1, "duration_s": 6, "framing": "close-up",
-                 "action": "Їжачок позіхає", "camera": "locked-off",
-                 "characters": ["Їжачок"], "dialogue": "Ой, вже ранок!"},
-                {"scene": 1, "duration_s": 4, "framing": "medium",
-                 "action": "Їжачок вибігає з нори", "camera": "gentle pan"},
-            ]
-        }
-        return schema.model_validate(sample)
+    async def structured(self, system: str, prompt: str, schema: type[T]) -> LLMResult[T]:
+        if schema.__name__ == "AgeCheckOut":
+            found = [w for w in _SCARY if w in prompt.lower()]
+            data = {"ok": not found,
+                    "warnings": [f"Можливо, лячно для дітей: «{w}…»" for w in found]}
+        else:
+            data = {
+                "shots": [
+                    {"scene": 1, "location": "Нора під дубом", "duration_s": 5,
+                     "framing": "wide", "action": "Їжачок прокидається в норі",
+                     "camera": "slow push-in"},
+                    {"scene": 1, "location": "Нора під дубом", "duration_s": 6,
+                     "framing": "close-up", "action": "Їжачок позіхає", "camera": "locked-off",
+                     "characters": ["Їжачок"], "dialogue": "Ой, вже ранок!"},
+                    {"scene": 1, "location": "Нора під дубом", "duration_s": 4,
+                     "framing": "medium", "action": "Їжачок вибігає з нори",
+                     "camera": "gentle pan", "characters": ["Їжачок"]},
+                ]
+            }
+        return LLMResult(value=schema.model_validate(data), provider=self.name, model="fake")
 
 
 class FakeTTS:
-    name = "fake-tts"
+    """Генерує справжній WAV (тихий тон) тривалістю ≈ 14 символів/с — без мережі й витрат."""
+
+    name = "fake"
+    supports_tags = True
 
     async def synthesize(self, text: str, voice_id: str, **opts) -> ProviderResult:
-        # Грубо: ~14 символів на секунду української мови
+        from app.voice.audio import tone_wav
+        from app.voice.text import speech_chars
+
+        duration = round(max(0.8, speech_chars(text) / 14), 2)
+        freq = 180 + (sum(map(ord, voice_id or "x")) % 8) * 25  # різні «голоси» — різний тон
         return ProviderResult(
-            data=b"", mime="audio/wav", provider=self.name, model="fake",
-            duration_s=max(1.0, len(text) / 14), license="test", commercial_ok=True,
+            data=tone_wav(duration, freq=freq), mime="audio/wav", provider=self.name,
+            model="fake-tone", duration_s=duration, license="test", commercial_ok=True,
+            params={"voice_id": voice_id},
         )
 
 
+def png(width: int, height: int, seed: int) -> bytes:
+    """Справжній PNG без залежностей: діагональний градієнт, кольори залежать від seed."""
+    import struct
+    import zlib
+
+    r0, g0, b0 = (seed * 37) % 200 + 30, (seed * 91) % 200 + 30, (seed * 53) % 200 + 30
+    rows = bytearray()
+    for y in range(height):
+        rows.append(0)  # фільтр рядка: None
+        for x in range(width):
+            t = (x + y) * 255 // (width + height)
+            rows += bytes(((r0 + t) % 256, (g0 + t // 2) % 256, (b0 + 255 - t) % 256))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (struct.pack(">I", len(data)) + kind + data
+                + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(bytes(rows), 6)) + chunk(b"IEND", b""))
+
+
+FAKE_SIZES = {"16:9": (640, 360), "9:16": (360, 640), "1:1": (512, 512), "3:4": (384, 512)}
+
+
 class FakeImage:
-    name = "fake-image"
+    name = "fake"
 
     async def generate(self, prompt, refs=None, aspect="16:9", **opts) -> ProviderResult:
-        return ProviderResult(data=b"", mime="image/png", provider=self.name, model="fake",
-                              seed=42, license="test", commercial_ok=True)
+        seed = opts.get("seed")
+        if seed is None:
+            seed = sum(map(ord, prompt)) % 10_000
+        w, h = FAKE_SIZES.get(aspect, (512, 512))
+        return ProviderResult(
+            data=png(w, h, seed), mime="image/png", provider=self.name, model="fake-gradient",
+            seed=seed, license="test", commercial_ok=True,
+            params={"aspect": aspect, "refs": len(refs or [])},
+        )
 
 
 class FakeVideo:

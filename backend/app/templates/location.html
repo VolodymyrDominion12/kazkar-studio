@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}{{ loc.name }} — {{ series.title }}{% endblock %}
+{% block content %}
+  <div class="crumbs"><a href="/">Проєкти</a> / <a href="/series/{{ series.id }}">{{ series.title }}</a> / {{ loc.name }}</div>
+  <h2>🌳 {{ loc.name }}</h2>
+  {% if loc.description_md %}<p>{{ loc.description_md }}</p>{% endif %}
+  <p class="meta">Опис редагується в <a href="/series/{{ series.id }}">біблії серіалу</a>.</p>
+
+  <section class="card">
+    <h3>🖼️ Кадри локації</h3>
+    {% include "_image_models.html" %}
+    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center">
+      <form hx-post="/locations/{{ loc.id }}/generate" hx-target="#gen-job" hx-disabled-elt="find button" style="margin:0">
+        <input type="hidden" name="variants" value="4">
+        <button>✨ 4 варіанти фону</button>
+      </form>
+      <form hx-post="/locations/{{ loc.id }}/refs/upload" hx-encoding="multipart/form-data"
+            hx-trigger="change" hx-target="#gen-job" style="margin:0">
+        <label class="upload">⬆️ Мій ескіз <input type="file" name="file" accept="image/png,image/jpeg,image/webp" hidden></label>
+      </form>
+    </div>
+    <div id="gen-job"></div>
+    {% set can_turnaround = false %}{% set owner_id = loc.id %}
+    {% include "_gallery.html" %}
+  </section>
+  <style>label.upload { cursor:pointer; padding:6px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; }</style>
+{% endblock %}

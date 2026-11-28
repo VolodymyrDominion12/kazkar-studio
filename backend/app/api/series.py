@@ -101,14 +101,33 @@ async def load_statuses(db: AsyncSession, episode_id: int) -> dict[pl.Stage, pl.
     return {pl.Stage(r.stage): pl.Status(r.status) for r in rows}
 
 
-async def save_statuses(db: AsyncSession, episode_id: int, statuses: dict) -> None:
+async def save_statuses(
+    db: AsyncSession, episode_id: int, statuses: dict, commit: bool = True
+) -> None:
     rows = (await db.scalars(select(StageStatus).where(StageStatus.episode_id == episode_id))).all()
     for r in rows:
         new = statuses[pl.Stage(r.stage)].value
         if new != r.status:
             r.status = new
             r.approved_at = datetime.now(UTC) if new == pl.Status.APPROVED else None
-    await db.commit()
+    if commit:
+        await db.commit()
+
+
+async def touch_stage(db: AsyncSession, episode_id: int, stage: pl.Stage) -> None:
+    """Позначити, що дані етапу змінилися (без commit — у межах транзакції виклику)."""
+    statuses = pl.touch(stage, await load_statuses(db, episode_id))
+    await save_statuses(db, episode_id, statuses, commit=False)
+
+
+async def check_stage_artifacts(db: AsyncSession, episode_id: int, stage: pl.Stage) -> None:
+    """Конституція ст. 5 / FR-005-04: аніматик затверджується лише зібраним і свіжим."""
+    if stage == pl.Stage.ANIMATIC:
+        from app.storyboard.service import animatic_problem
+
+        problem = await animatic_problem(db, episode_id)
+        if problem:
+            raise pl.GateError(problem)
 
 
 def stages_out(statuses: dict) -> list[StageOut]:
@@ -129,6 +148,7 @@ async def approve_stage(episode_id: int, stage: pl.Stage, db: AsyncSession = Dep
     statuses = await load_statuses(db, episode_id)
     try:
         statuses = pl.approve(stage, statuses)
+        await check_stage_artifacts(db, episode_id, stage)
     except pl.GateError as e:
         raise HTTPException(409, str(e)) from e
     await save_statuses(db, episode_id, statuses)

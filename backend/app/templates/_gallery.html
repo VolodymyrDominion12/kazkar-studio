@@ -1,0 +1,42 @@
+{# Галерея референсів (spec 004). Потрібні: refs, can_turnaround (bool), owner_id #}
+<div class="gallery">
+  {% for r in refs %}
+  <figure class="ref {{ 'approved' if r.approved }}">
+    <a href="/api/v1/refs/{{ r.id }}/file" target="_blank"><img src="/api/v1/refs/{{ r.id }}/file" loading="lazy" alt="{{ r.angle }}"></a>
+    <figcaption>
+      <span>{{ r.angle or '—' }}</span>
+      <span class="meta">{{ r.provider }}{% if r.source == 'upload' %} · ескіз{% endif %}</span>
+      {% if not r.commercial_ok %}<span class="err">⚠️ некомерційна модель</span>{% endif %}
+      <div class="ref-actions">
+        {% if r.approved %}
+          <button class="on" hx-patch="/api/v1/refs/{{ r.id }}" hx-ext="json-enc" hx-vals='{"approved": false}'
+                  hx-on::after-request="location.reload()" title="Прибрати з APPROVED_REFS">✓ затверджено</button>
+        {% else %}
+          <button class="ghost" hx-patch="/api/v1/refs/{{ r.id }}" hx-ext="json-enc" hx-vals='{"approved": true}'
+                  hx-on::after-request="location.reload()">Затвердити</button>
+        {% endif %}
+        {% if can_turnaround and r.approved %}
+          <button class="ghost" hx-post="/characters/{{ owner_id }}/turnaround"
+                  hx-vals='{"base_ref_id": "{{ r.id }}", "count": "10"}' hx-target="#gen-job"
+                  hx-disabled-elt="this" title="10 ракурсів з цього кадру">🔄 Розгортка</button>
+        {% endif %}
+        <button class="danger" hx-delete="/api/v1/refs/{{ r.id }}" hx-confirm="Прибрати кадр з біблії?"
+                hx-on::after-request="location.reload()">✕</button>
+      </div>
+    </figcaption>
+  </figure>
+  {% else %}
+    <p class="meta">Ще немає кадрів. Згенеруйте або завантажте ескіз.</p>
+  {% endfor %}
+</div>
+<style>
+  .gallery { display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:12px; margin-top:12px; }
+  .ref { margin:0; border:2px solid var(--line); border-radius:10px; overflow:hidden; background:#fff; }
+  .ref.approved { border-color:var(--ok); }
+  .ref img { width:100%; aspect-ratio:3/4; object-fit:cover; display:block; background:#eee; }
+  .ref figcaption { padding:8px; display:flex; flex-direction:column; gap:4px; font-size:13px; }
+  .ref-actions { display:flex; gap:4px; flex-wrap:wrap; }
+  .ref-actions button { font-size:12px; padding:3px 7px; }
+  button.on { background:var(--ok); border-color:var(--ok); }
+  .swatch { display:inline-block; width:22px; height:22px; border-radius:6px; border:1px solid var(--line); vertical-align:middle; }
+</style>

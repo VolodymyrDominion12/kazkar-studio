@@ -2,7 +2,19 @@
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, func
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Column,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Table,
+    Text,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -45,6 +57,12 @@ class Episode(Base):
     shots: Mapped[list["Shot"]] = relationship(
         back_populates="episode", cascade="all, delete-orphan", order_by="Shot.order"
     )
+    scenes: Mapped[list["Scene"]] = relationship(
+        back_populates="episode", cascade="all, delete-orphan", order_by="Scene.number"
+    )
+    script_versions: Mapped[list["ScriptVersion"]] = relationship(
+        back_populates="episode", cascade="all, delete-orphan", order_by="ScriptVersion.id"
+    )
 
 
 class StageStatus(Base):
@@ -67,6 +85,7 @@ class Character(Base):
     name: Mapped[str] = mapped_column(String(100))
     look_md: Mapped[str] = mapped_column(Text, default="")          # фіксовані деталі
     personality_md: Mapped[str] = mapped_column(Text, default="")   # характер і манера руху
+    palette: Mapped[list] = mapped_column(JSON, default=list)  # FR-004-02: HEX-кольори
 
     series: Mapped[Series] = relationship(back_populates="characters")
 
@@ -83,16 +102,58 @@ class Location(Base):
     series: Mapped[Series] = relationship(back_populates="locations")
 
 
+class ScriptVersion(Base):
+    """FR-002-03: кожне збереження сценарію — нова версія."""
+
+    __tablename__ = "script_versions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    episode_id: Mapped[int] = mapped_column(ForeignKey("episodes.id", ondelete="CASCADE"))
+    text_md: Mapped[str] = mapped_column(Text, default="")
+    source: Mapped[str] = mapped_column(String(10), default="human")  # human | llm
+    idea: Mapped[str] = mapped_column(Text, default="")  # для llm: з якої ідеї
+    age_check: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # FR-002-06
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    episode: Mapped[Episode] = relationship(back_populates="script_versions")
+
+
+class Scene(Base):
+    __tablename__ = "scenes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    episode_id: Mapped[int] = mapped_column(ForeignKey("episodes.id", ondelete="CASCADE"))
+    number: Mapped[int] = mapped_column(Integer)
+    location_id: Mapped[int | None] = mapped_column(
+        ForeignKey("locations.id", ondelete="SET NULL"), nullable=True
+    )
+    summary: Mapped[str] = mapped_column(Text, default="")
+    shot_seq: Mapped[int] = mapped_column(Integer, default=0)  # FR-002-04: лише зростає
+
+    episode: Mapped[Episode] = relationship(back_populates="scenes")
+    shots: Mapped[list["Shot"]] = relationship(back_populates="scene", order_by="Shot.order")
+
+
+shot_characters = Table(
+    "shot_characters",
+    Base.metadata,
+    Column("shot_id", ForeignKey("shots.id", ondelete="CASCADE"), primary_key=True),
+    Column("character_id", ForeignKey("characters.id", ondelete="CASCADE"), primary_key=True),
+)
+
+
 class Shot(Base):
     __tablename__ = "shots"
     id: Mapped[int] = mapped_column(primary_key=True)
     episode_id: Mapped[int] = mapped_column(ForeignKey("episodes.id", ondelete="CASCADE"))
+    scene_id: Mapped[int | None] = mapped_column(
+        ForeignKey("scenes.id", ondelete="CASCADE"), nullable=True
+    )
     code: Mapped[str] = mapped_column(String(20))  # S01_SH01, незмінний (FR-002-04)
     order: Mapped[int] = mapped_column(Integer)
     duration_s: Mapped[float] = mapped_column(Float, default=5.0)
     framing: Mapped[str] = mapped_column(String(30), default="medium")
     action: Mapped[str] = mapped_column(Text, default="")
     camera: Mapped[str] = mapped_column(String(50), default="locked-off")
+    dialogue: Mapped[str] = mapped_column(Text, default="")
     fixed_details: Mapped[str] = mapped_column(Text, default="")
     flex_details: Mapped[str] = mapped_column(Text, default="")
     branch: Mapped[str] = mapped_column(String(1), default="C")  # A | B | C
@@ -100,6 +161,102 @@ class Shot(Base):
     status: Mapped[str] = mapped_column(String(20), default="draft")
 
     episode: Mapped[Episode] = relationship(back_populates="shots")
+    scene: Mapped[Scene | None] = relationship(back_populates="shots")
+    characters: Mapped[list["Character"]] = relationship(secondary=shot_characters)
+
+
+class ReferenceImage(Base):
+    """US-004-03: еталонний кадр героя або локації; approved → APPROVED_REFS."""
+
+    __tablename__ = "reference_images"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    character_id: Mapped[int | None] = mapped_column(
+        ForeignKey("characters.id", ondelete="CASCADE"), nullable=True
+    )
+    location_id: Mapped[int | None] = mapped_column(
+        ForeignKey("locations.id", ondelete="CASCADE"), nullable=True
+    )
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"))
+    angle: Mapped[str] = mapped_column(String(50), default="")  # front, 3/4 left, back…
+    background: Mapped[str] = mapped_column(String(100), default="")  # для FR-004-03
+    approved: Mapped[bool] = mapped_column(Boolean, default=False)
+    source: Mapped[str] = mapped_column(String(20), default="generated")  # generated | upload
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Frame(Base):
+    """US-005-01: варіант ключового кадру шоту."""
+
+    __tablename__ = "frames"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shot_id: Mapped[int] = mapped_column(ForeignKey("shots.id", ondelete="CASCADE"))
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"))
+    variant: Mapped[int] = mapped_column(Integer, default=1)
+    selected: Mapped[bool] = mapped_column(Boolean, default=False)
+    edit_of: Mapped[int | None] = mapped_column(
+        ForeignKey("frames.id", ondelete="SET NULL"), nullable=True
+    )
+    instruction: Mapped[str] = mapped_column(Text, default="")  # US-005-02: текст правки
+
+
+class Render(Base):
+    """Рендер серії: animatic | final | short (FR-005-02)."""
+
+    __tablename__ = "renders"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    episode_id: Mapped[int] = mapped_column(ForeignKey("episodes.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(20), default="animatic")
+    asset_id: Mapped[int | None] = mapped_column(
+        ForeignKey("assets.id", ondelete="SET NULL"), nullable=True
+    )
+    duration_s: Mapped[float] = mapped_column(Float, default=0.0)
+    settings: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class VoiceCast(Base):
+    """US-003-01: голос персонажа. provider: fake | elevenlabs | upload (мій запис)."""
+
+    __tablename__ = "voice_casts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    character_id: Mapped[int] = mapped_column(
+        ForeignKey("characters.id", ondelete="CASCADE"), unique=True
+    )
+    provider: Mapped[str] = mapped_column(String(30), default="fake")
+    voice_id: Mapped[str] = mapped_column(String(100), default="")
+    settings: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class Line(Base):
+    """Репліка в шоті. character_id = None — оповідач."""
+
+    __tablename__ = "lines"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shot_id: Mapped[int] = mapped_column(ForeignKey("shots.id", ondelete="CASCADE"))
+    character_id: Mapped[int | None] = mapped_column(
+        ForeignKey("characters.id", ondelete="SET NULL"), nullable=True
+    )
+    text: Mapped[str] = mapped_column(Text)
+    emotion: Mapped[str] = mapped_column(String(50), default="")
+    order: Mapped[int] = mapped_column(Integer, default=0)
+    duration_s: Mapped[float | None] = mapped_column(Float, nullable=True)  # FR-003-02
+
+    clips: Mapped[list["AudioClip"]] = relationship(
+        back_populates="line", cascade="all, delete-orphan", order_by="AudioClip.take"
+    )
+
+
+class AudioClip(Base):
+    __tablename__ = "audio_clips"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"))
+    line_id: Mapped[int] = mapped_column(ForeignKey("lines.id", ondelete="CASCADE"))
+    take: Mapped[int] = mapped_column(Integer, default=1)
+    selected: Mapped[bool] = mapped_column(Boolean, default=False)
+    duration_s: Mapped[float] = mapped_column(Float, default=0.0)
+
+    line: Mapped[Line] = relationship(back_populates="clips")
+    asset: Mapped["Asset"] = relationship()
 
 
 class Asset(Base):
@@ -127,7 +284,9 @@ class Provenance(Base):
     ref_asset_ids: Mapped[list] = mapped_column(JSON, default=list)
     license: Mapped[str] = mapped_column(String(50), default="unknown")
     commercial_ok: Mapped[bool] = mapped_column(Boolean, default=False)
-    shot_id: Mapped[int | None] = mapped_column(ForeignKey("shots.id"), nullable=True)
+    shot_id: Mapped[int | None] = mapped_column(
+        ForeignKey("shots.id", ondelete="SET NULL"), nullable=True
+    )
 
 
 class CostEntry(Base):
@@ -135,12 +294,19 @@ class CostEntry(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     provider: Mapped[str] = mapped_column(String(50))
     amount_usd: Mapped[float] = mapped_column(Float)
-    episode_id: Mapped[int | None] = mapped_column(ForeignKey("episodes.id"), nullable=True)
-    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id"), nullable=True)
+    # SET NULL: облік витрат лишається навіть після видалення серії чи задачі
+    episode_id: Mapped[int | None] = mapped_column(
+        ForeignKey("episodes.id", ondelete="SET NULL"), nullable=True
+    )
+    job_id: Mapped[int | None] = mapped_column(
+        ForeignKey("jobs.id", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class Job(Base):
+    """Конституція ст. 7: довга операція. Статуси: queued | running | done | failed."""
+
     __tablename__ = "jobs"
     id: Mapped[int] = mapped_column(primary_key=True)
     kind: Mapped[str] = mapped_column(String(50))
@@ -148,4 +314,8 @@ class Job(Base):
     progress: Mapped[float] = mapped_column(Float, default=0.0)
     error: Mapped[str] = mapped_column(Text, default="")
     payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    result: Mapped[dict] = mapped_column(JSON, default=dict)
+    episode_id: Mapped[int | None] = mapped_column(
+        ForeignKey("episodes.id", ondelete="CASCADE"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

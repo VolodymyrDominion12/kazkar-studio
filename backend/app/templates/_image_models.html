@@ -1,0 +1,4 @@
+{# FR-004-04: яка модель генерує й чи можна використовувати комерційно #}
+<p class="meta">Генератор: <b>{{ models.provider }}</b> —
+  {% for m in models.models %}{{ m.model }} ({{ m.license }}{% if not m.commercial_ok %}, <span class="err">⚠️ некомерційна — не для публікації</span>{% endif %}){% if not loop.last %}; {% endif %}{% endfor %}
+</p>

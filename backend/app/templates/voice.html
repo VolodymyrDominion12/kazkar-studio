@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% block title %}Озвучка — серія {{ ep.number }}{% endblock %}
+{% block content %}
+  {% set tab = 'voice' %}
+  {% include "_episode_nav.html" %}
+
+  <section class="card">
+    <h3>🎭 Голоси персонажів</h3>
+    {% for c in casts %}
+    <form class="cast" hx-post="/characters/{{ c.character_id }}/voice-cast" hx-swap="none">
+      <strong style="min-width:140px">{{ c.character_name }}</strong>
+      <select name="provider">
+        {% if c.provider is none %}<option value="" selected disabled>за замовчуванням ({{ providers[0] }})</option>{% endif %}
+        {% for p in ['fake', 'elevenlabs', 'upload'] %}
+          <option value="{{ p }}" {% if c.provider == p %}selected{% endif %}>
+            {{ {'fake': 'Fake (тест, без витрат)', 'elevenlabs': 'ElevenLabs', 'upload': 'Мій запис'}[p] }}
+            {% if p not in providers %} — немає ключа{% endif %}
+          </option>
+        {% endfor %}
+      </select>
+      <input name="voice_id" value="{{ c.voice_id }}" placeholder="voice_id" style="width:170px">
+      <input name="stability" value="{{ c.settings.get('stability', '') }}" placeholder="стабільність 0–1" style="width:130px">
+      <input name="speed" value="{{ c.settings.get('speed', '') }}" placeholder="швидкість ~1" style="width:110px">
+      <button class="ghost">Зберегти</button>
+    </form>
+    {% else %}
+      <p class="meta">У серіалі ще немає персонажів — додайте їх у <a href="/series/{{ ep.series.id }}">біблії</a>. Репліки без героя читає оповідач.</p>
+    {% endfor %}
+    <p class="meta">Голоси ElevenLabs на тарифі Free не можна використовувати комерційно — такий дубль заблокує публікацію (FR-003-04).</p>
+  </section>
+
+  <section class="card">
+    <h3>🎙️ Репліки <span class="st {{ voice_status }}">{{ status_titles[voice_status] }}</span></h3>
+    {% if not can_voice %}
+      <p class="meta">🔒 Озвучка відкривається після затвердження таблиці шотів на <a href="/episodes/{{ ep.id }}">сторінці етапів</a>.</p>
+    {% endif %}
+    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center">
+      {% if has_dialogue %}
+      <button class="ghost" hx-post="/api/v1/episodes/{{ ep.id }}/lines/sync"
+              hx-on::after-request="location.reload()">⤵️ Підтягнути репліки з таблиці</button>
+      {% endif %}
+      {% if can_voice and lines %}
+      <button hx-post="/episodes/{{ ep.id }}/voice/synthesize" hx-target="#voice-job"
+              hx-disabled-elt="this">🔊 Озвучити всі репліки</button>
+      <button class="ghost" hx-post="/episodes/{{ ep.id }}/voice/synthesize" hx-vals='{"only_missing": "1"}'
+              hx-target="#voice-job" hx-disabled-elt="this">Лише неозвучені</button>
+      <a href="/api/v1/episodes/{{ ep.id }}/subtitles.srt">⬇️ Субтитри .srt</a>
+      {% endif %}
+    </div>
+    <div id="voice-job"></div>
+    {% if lines %}
+      <p class="meta">Озвучено: {{ voiced_s }} с голосу у {{ lines|length }} репліках. Тривалість шоту з репліками рахується з голосу.</p>
+    {% elif not has_dialogue %}
+      <p class="meta">У <a href="/episodes/{{ ep.id }}/shots">таблиці шотів</a> немає реплік. Додайте репліку в шот нижче або в колонці «Репліка».</p>
+    {% endif %}
+    {% if noncommercial %}
+      <p class="err">⚠️ {{ noncommercial|length }} обраних дублів мають некомерційну ліцензію — їх треба перезаписати перед публікацією.</p>
+    {% endif %}
+  </section>
+
+  {% for s in shots %}
+  {% set shot_lines = by_shot.get(s.id, []) %}
+  <section class="card shot-voice">
+    <h3><code>{{ s.code }}</code> <span class="meta">· {{ s.duration_s }} с · {{ s.action }}</span></h3>
+    {% for ln in shot_lines %}
+    {% set sel = ln.clips|selectattr('selected')|first %}
+    <div class="line">
+      <form class="line-edit" hx-patch="/api/v1/lines/{{ ln.id }}" hx-ext="json-enc"
+            hx-trigger="change" hx-swap="none">
+        <select name="character_id" class="speaker" title="Хто говорить">
+          <option value="" {% if ln.character_id is none %}selected{% endif %}>Оповідач</option>
+          {% for cid, name in characters.items() %}
+            <option value="{{ cid }}" {% if ln.character_id == cid %}selected{% endif %}>{{ name }}</option>
+          {% endfor %}
+        </select>
+        <input name="text" value="{{ ln.text }}" style="flex:1; min-width:220px">
+        <input name="emotion" value="{{ ln.emotion }}" placeholder="емоція, напр. whispers" style="width:150px">
+      </form>
+      <div class="line-audio">
+        {% if sel %}
+          <audio controls preload="none" src="/api/v1/audio-clips/{{ sel.id }}/file"></audio>
+          <span class="meta">{{ '%.2f'|format(ln.duration_s or 0) }} с · {{ sel.provider }}</span>
+          {% if not sel.commercial_ok %}<span class="err">некомерційна ліцензія</span>{% endif %}
+        {% else %}
+          <span class="meta">ще не озвучено</span>
+        {% endif %}
+        {% if ln.clips|length > 1 %}
+          <span class="takes">дублі:
+          {% for c in ln.clips %}
+            <button type="button" class="{{ 'on' if c.selected else 'ghost' }}"
+                    hx-post="/api/v1/audio-clips/{{ c.id }}/select"
+                    hx-on::after-request="location.reload()">{{ c.take }}</button>
+          {% endfor %}</span>
+        {% endif %}
+      </div>
+      {% if can_voice %}
+      <div class="line-actions">
+        <button class="ghost" hx-post="/lines/{{ ln.id }}/synthesize" hx-target="#job-{{ ln.id }}"
+                hx-disabled-elt="this">🔁 {{ 'Перегенерувати' if ln.clips else 'Озвучити' }}</button>
+        <form hx-post="/lines/{{ ln.id }}/upload" hx-encoding="multipart/form-data"
+              hx-target="#job-{{ ln.id }}" hx-trigger="change">
+          <label class="upload">🎤 Мій запис
+            <input type="file" name="file" accept="audio/*,.m4a,.mp3,.wav,.ogg,.webm" hidden>
+          </label>
+        </form>
+        <button class="danger" hx-delete="/api/v1/lines/{{ ln.id }}" hx-confirm="Видалити репліку?"
+                hx-on::after-request="location.reload()">✕</button>
+      </div>
+      <div id="job-{{ ln.id }}"></div>
+      {% endif %}
+    </div>
+    {% endfor %}
+    <form class="line-add" hx-post="/api/v1/shots/{{ s.id }}/lines" hx-ext="json-enc"
+          hx-on::after-request="if(event.detail.successful) location.reload()">
+      <input name="text" placeholder="Нова репліка в цьому шоті" required style="flex:1">
+      <button class="ghost">+ Репліка</button>
+    </form>
+  </section>
+  {% else %}
+    <p class="meta">Спершу створіть <a href="/episodes/{{ ep.id }}/shots">таблицю шотів</a>.</p>
+  {% endfor %}
+  <style>
+    form.cast { align-items:center; }
+    .line { border-top:1px solid var(--line); padding:10px 0; display:flex; flex-direction:column; gap:6px; }
+    .line-edit { margin:0; align-items:center; }
+    .speaker { font-weight:600; min-width:110px; }
+    .line-audio, .line-actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+    .line-actions form { margin:0; }
+    .line-audio audio { height:32px; }
+    .takes button { padding:2px 8px; font-size:13px; }
+    label.upload { cursor:pointer; padding:6px 10px; border:1px solid var(--line); border-radius:8px; }
+    .line-add { margin-top:6px; }
+  </style>
+{% endblock %}

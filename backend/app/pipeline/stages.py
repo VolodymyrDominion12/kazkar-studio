@@ -81,3 +81,13 @@ def reopen(stage: Stage, statuses: dict[Stage, Status]) -> dict[Stage, Status]:
 
 def initial_statuses() -> dict[Stage, Status]:
     return {s: Status.NOT_STARTED for s in ORDER}
+
+
+def touch(stage: Stage, statuses: dict[Stage, Status]) -> dict[Stage, Status]:
+    """Дані етапу змінились: not_started → draft; approved → reopen (FR-001-04)."""
+    current = statuses.get(stage)
+    if current == Status.APPROVED:
+        return reopen(stage, statuses)
+    if current in (None, Status.NOT_STARTED):
+        return {**statuses, stage: Status.DRAFT}
+    return dict(statuses)

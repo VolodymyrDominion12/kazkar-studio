@@ -42,6 +42,31 @@
     .item { border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
     .item summary { cursor:pointer; font-weight:600; }
     .err { color:var(--err); font-size:14px; }
+    .tabs { display:flex; gap:4px; margin:0 0 14px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+    .tabs a { padding:8px 14px; text-decoration:none; color:var(--muted); border-bottom:2px solid transparent; }
+    .tabs a.on { color:var(--ink); border-bottom-color:var(--ink); font-weight:600; }
+    .job { margin-top:10px; font-size:14px; padding:8px 12px; border-radius:8px; background:#f3eee6; }
+    .job.done { background:#e6f2ea; } .job.failed { background:#f8e7e4; }
+    .totals { display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px; margin-top:14px; }
+    .totals > div { border:1px solid var(--line); border-radius:10px; padding:10px 12px;
+                    display:flex; flex-direction:column; gap:2px; }
+    .totals b { font-size:20px; }
+    .table-wrap { overflow-x:auto; }
+    table.shots { border-collapse:collapse; width:100%; font-size:14px; }
+    table.shots th { text-align:left; color:var(--muted); font-weight:500; padding:6px; border-bottom:1px solid var(--line); }
+    table.shots td { padding:6px; vertical-align:top; border-bottom:1px solid var(--line); }
+    table.shots textarea { min-height:40px; min-width:150px; font-size:13px; }
+    table.shots input, table.shots select { font-size:13px; }
+    .row-actions { white-space:nowrap; }
+    .row-actions button { padding:3px 7px; }
+    pre.diff { background:#fff; border:1px solid var(--line); border-radius:8px; padding:10px;
+               overflow-x:auto; font-size:13px; line-height:1.45; }
+    pre.diff span { display:block; white-space:pre-wrap; }
+    pre.diff .add { background:#e3f3e7; color:#1f5e33; display:block; }
+    pre.diff .del { background:#f9e3e0; color:#8a2c22; display:block; }
+    pre.diff .hunk { color:var(--muted); display:block; }
+    ul.warnings { padding-left:18px; margin:10px 0 4px; }
+    h3 .st, h3 .meta { font-weight:normal; vertical-align:middle; }
   </style>
 </head>
 <body>

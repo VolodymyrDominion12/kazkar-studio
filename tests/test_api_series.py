@@ -58,8 +58,30 @@ async def test_generation_blocked_without_animatic(client, episode):  # AC-001-0
     assert "Аніматик" in r.json()["detail"]
 
 
+async def fake_animatic(episode_id: int) -> None:
+    """Готовий свіжий аніматик (без рендеру FFmpeg) — для тестів шлюзу spec 001."""
+    from app.main import app
+    from app.models import Asset, Render
+    from app.storyboard.service import fingerprint
+
+    async with app.state.test_sessions() as db:
+        asset = Asset(kind="video", s3_key=f"test/animatic_{episode_id}.mp4", mime="video/mp4")
+        db.add(asset)
+        await db.flush()
+        db.add(Render(episode_id=episode_id, kind="animatic", asset_id=asset.id,
+                      settings={"fingerprint": await fingerprint(db, episode_id)}))
+        await db.commit()
+
+
+async def test_animatic_requires_render(client, episode):  # Конституція ст. 5, FR-005-04
+    await approve_until(client, episode["id"], Stage.ANIMATIC)
+    r = await client.post(f"/api/v1/episodes/{episode['id']}/stages/animatic/approve")
+    assert r.status_code == 409 and "зберіть аніматик" in r.json()["detail"]
+
+
 async def test_animatic_approval_opens_generation(client, episode):  # AC-001-02
     await approve_until(client, episode["id"], Stage.ANIMATIC)
+    await fake_animatic(episode["id"])
     stages = (await client.post(f"/api/v1/episodes/{episode['id']}/stages/animatic/approve")).json()
     gen = next(s for s in stages if s["stage"] == "generation")
     assert gen["can_start"] is True

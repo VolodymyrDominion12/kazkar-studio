@@ -1,0 +1,13 @@
+<div class="crumbs">
+  <a href="/">Проєкти</a> / <a href="/series/{{ ep.series.id }}">{{ ep.series.title }}</a> /
+  <a href="/episodes/{{ ep.id }}">Серія {{ ep.number }}</a>
+</div>
+<nav class="tabs">
+  <a href="/episodes/{{ ep.id }}" {% if tab == 'stages' %}class="on"{% endif %}>Етапи</a>
+  <a href="/episodes/{{ ep.id }}/script" {% if tab == 'script' %}class="on"{% endif %}>📝 Сценарій</a>
+  <a href="/episodes/{{ ep.id }}/shots" {% if tab == 'shots' %}class="on"{% endif %}>🎬 Таблиця шотів</a>
+  <a href="/episodes/{{ ep.id }}/voice" {% if tab == 'voice' %}class="on"{% endif %}>🎙️ Озвучка</a>
+  <a href="/episodes/{{ ep.id }}/storyboard" {% if tab == 'storyboard' %}class="on"{% endif %}>🖼️ Сторіборд і аніматик</a>
+</nav>
+<h2>Серія {{ ep.number }}: {{ ep.title }}</h2>
+<p class="meta">{{ ep.target_duration_s }} с · {{ ep.aspect }}</p>

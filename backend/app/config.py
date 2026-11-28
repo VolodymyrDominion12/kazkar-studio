@@ -18,10 +18,22 @@ class Settings(BaseSettings):
     episode_budget_usd: float = 15.0
 
     anthropic_api_key: str = ""
+    anthropic_model: str = "claude-opus-5-5"
+    anthropic_effort: str = "high"  # low | medium | high | xhigh | max
     openai_api_key: str = ""
     gemini_api_key: str = ""
     elevenlabs_api_key: str = ""
+    elevenlabs_model: str = "eleven_v4"
+    elevenlabs_plan: str = "free"  # free → commercial_ok=false (FR-003-04); starter, creator, pro…
+    elevenlabs_usd_per_1k_chars: float = 0.20
+    elevenlabs_default_voice_id: str = ""
+    # Моделі, що розуміють аудіотеги [whispers]…; для решти теги вирізаються
+    elevenlabs_tag_models: str = "eleven_v3,eleven_v3_conversational,eleven_v4,eleven_v4_turbo"
     fal_key: str = ""
+    fal_image_model: str = "fal-ai/flux-2/klein/4b"  # текст → зображення
+    fal_edit_model: str = "fal-ai/nano-banana-pro/edit"  # з референсами героя
+    fal_t2i_usd_per_mp: float = 0.005
+    fal_edit_usd_per_image: float = 0.15
     comfyui_url: str = ""
 
 

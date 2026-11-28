@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Сценарій — серія {{ ep.number }}{% endblock %}
+{% block content %}
+  {% set tab = 'script' %}
+  {% include "_episode_nav.html" %}
+
+  <section class="card">
+    <h3>💡 Чернетка з ідеї</h3>
+    {% if can_generate %}
+    <form class="stack" hx-post="/episodes/{{ ep.id }}/script/generate" hx-target="#gen-job"
+          hx-disabled-elt="find button">
+      <textarea name="idea" rows="3" required
+                placeholder="2–3 речення: про що серія, яка проблема й чим усе закінчиться"></textarea>
+      <div><button>Згенерувати сценарій</button>
+        <span class="meta">на {{ ep.target_duration_s }} с · вік {{ ep.series.audience_age }}</span></div>
+    </form>
+    <div id="gen-job"></div>
+    {% else %}
+    <p class="meta">🔒 Спершу затвердіть етап «Світ і стиль» на <a href="/episodes/{{ ep.id }}">сторінці етапів</a>.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h3>📝 Сценарій
+      <span class="st {{ script_status }}">{{ status_titles[script_status] }}</span>
+      {% if current %}<span class="meta">· версія #{{ current.id }} ({{ 'ШІ' if current.source == 'llm' else 'автор' }})</span>{% endif %}
+    </h3>
+    <form class="stack" hx-post="/api/v1/episodes/{{ ep.id }}/script/versions" hx-ext="json-enc"
+          hx-on::after-request="if(event.detail.successful) location.reload()">
+      <textarea name="text_md" rows="18" required
+                placeholder="# Сцена 1. Локація — час доби&#10;&#10;Опис дії…&#10;&#10;**Персонаж:** репліка">{{ current.text_md if current else '' }}</textarea>
+      <div><button>Зберегти як нову версію</button></div>
+    </form>
+
+    {% if current %}
+    <div style="margin-top:14px">
+      <button class="ghost" hx-post="/script-versions/{{ current.id }}/age-check"
+              hx-target="#age-job" hx-disabled-elt="this">🧸 Перевірити вікову придатність</button>
+      <div id="age-job"></div>
+      {% if current.age_check %}
+        {% if current.age_check.ok and not current.age_check.warnings %}
+          <p>✅ Зауважень для віку {{ ep.series.audience_age }} немає.</p>
+        {% else %}
+          <ul class="warnings">
+            {% for w in current.age_check.warnings %}<li>⚠️ {{ w }}</li>{% endfor %}
+          </ul>
+          <p class="meta">Це лише попередження: рішення за вами (FR-002-06).</p>
+        {% endif %}
+      {% endif %}
+    </div>
+    {% endif %}
+  </section>
+
+  {% if versions|length > 1 %}
+  <section class="card">
+    <h3>🕘 Версії</h3>
+    <form method="get" action="/episodes/{{ ep.id }}/script">
+      <select name="a">
+        {% for v in versions %}<option value="{{ v.id }}" {% if (a or versions[1].id) == v.id %}selected{% endif %}>#{{ v.id }} · {{ v.created_at.strftime('%d.%m %H:%M') if v.created_at else '' }} · {{ 'ШІ' if v.source == 'llm' else 'автор' }}</option>{% endfor %}
+      </select>
+      <span>→</span>
+      <select name="b">
+        {% for v in versions %}<option value="{{ v.id }}" {% if (b or versions[0].id) == v.id %}selected{% endif %}>#{{ v.id }} · {{ v.created_at.strftime('%d.%m %H:%M') if v.created_at else '' }} · {{ 'ШІ' if v.source == 'llm' else 'автор' }}</option>{% endfor %}
+      </select>
+      <button class="ghost">Порівняти</button>
+    </form>
+    {% if diff is not none %}
+      {% if diff %}
+      <pre class="diff">{% for kind, line in diff %}<span class="{{ kind }}">{{ line or ' ' }}</span>{% endfor %}</pre>
+      {% else %}<p class="meta">Версії однакові.</p>{% endif %}
+    {% endif %}
+  </section>
+  {% endif %}
+{% endblock %}
