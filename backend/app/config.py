@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     fal_edit_model: str = "fal-ai/nano-banana-pro/edit"  # з референсами героя
     fal_t2i_usd_per_mp: float = 0.005
     fal_edit_usd_per_image: float = 0.15
+    fal_video_model: str = "kling-v3-standard"  # kling-v3-standard | kling-v3-pro | seedance-2 | wan-2.2
     comfyui_url: str = ""
 
 

@@ -8,12 +8,14 @@ from app.providers import fake
 from app.providers.anthropic_llm import AnthropicLLM
 from app.providers.elevenlabs_tts import ElevenLabsTTS
 from app.providers.fal_image import FalImage
+from app.providers.fal_video import FalLipSync, FalVideo
 
 _REGISTRY: dict[str, dict[str, type]] = {
     "llm": {"fake": fake.FakeLLM, "anthropic": AnthropicLLM},  # далі: "openai", "gemini"
     "tts": {"fake": fake.FakeTTS, "elevenlabs": ElevenLabsTTS},  # далі: "respeecher", "piper"
     "image": {"fake": fake.FakeImage, "fal": FalImage},  # далі: "gemini", "comfyui"
-    "video": {"fake": fake.FakeVideo},      # TODO spec 006: "fal_kling", "fal_seedance", "veo", "comfyui_wan22"
+    "video": {"fake": fake.FakeVideo, "fal": FalVideo},  # далі: "veo", "comfyui"
+    "lipsync": {"fake": fake.FakeLipSync, "fal": FalLipSync},
 }
 
 _KEY_FOR = {

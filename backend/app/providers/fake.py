@@ -108,16 +108,58 @@ class FakeImage:
 
 
 class FakeVideo:
-    name = "fake-video"
+    """Справжній MP4 (FFmpeg Ken Burns з кадру) з «ціною» $0.10/с — для тестів бюджету."""
+
+    name = "fake"
     price_per_s: ClassVar[dict[str, float]] = {"720p": 0.10, "1080p": 0.20}
+
+    def models(self) -> list:
+        return []
 
     async def image_to_video(self, frame, prompt, duration_s, last_frame=None,
                              native_audio=False, **opts) -> ProviderResult:
+        import asyncio
+
+        data = b""
+        if frame:
+            from app.storyboard.render import Segment, render_animatic
+
+            res = await asyncio.to_thread(
+                render_animatic, [Segment(duration_s, opts.get("camera", "slow push-in"), frame)],
+                [], None, opts.get("aspect", "16:9"), False)
+            data = res.video
         return ProviderResult(
-            data=b"", mime="video/mp4", provider=self.name, model="fake", seed=7,
+            data=data, mime="video/mp4", provider=self.name, model="fake-kenburns", seed=7,
             cost_usd=self.estimate_cost(duration_s), duration_s=duration_s,
             license="test", commercial_ok=True,
+            params={"native_audio": native_audio, "end_frame": last_frame is not None,
+                    "model_key": opts.get("model") or "fake",
+                    "negative_prompt": opts.get("negative_prompt", "")},
         )
 
-    def estimate_cost(self, duration_s: float, resolution: str = "720p") -> float:
+    def estimate_cost(self, duration_s: float, resolution: str = "720p",
+                      model: str | None = None, native_audio: bool = False) -> float:
         return round(duration_s * self.price_per_s.get(resolution, 0.10), 4)
+
+
+class FakeLipSync:
+    """Кадр + аудіо → MP4 зі звуком (без справжнього ліпсінку)."""
+
+    name = "fake"
+
+    def estimate_cost(self, audio_s: float) -> float:
+        return 0.0
+
+    async def lipsync(self, image_or_video: bytes, audio: bytes, **opts) -> ProviderResult:
+        import asyncio
+
+        from app.storyboard.render import Segment, Voice, render_animatic
+        from app.voice.audio import probe_duration
+
+        duration = await asyncio.to_thread(probe_duration, audio)
+        res = await asyncio.to_thread(
+            render_animatic, [Segment(duration, "locked-off", image_or_video)],
+            [Voice(0.0, audio)], None, opts.get("aspect", "16:9"), False)
+        return ProviderResult(data=res.video, mime="video/mp4", provider=self.name,
+                              model="fake-lipsync", duration_s=duration, license="test",
+                              commercial_ok=True, params={"audio_s": duration})

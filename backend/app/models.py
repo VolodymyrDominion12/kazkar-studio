@@ -199,6 +199,29 @@ class Frame(Base):
     instruction: Mapped[str] = mapped_column(Text, default="")  # US-005-02: текст правки
 
 
+class Take(Base):
+    """Дубль руху шоту (spec 006). status: queued | running | done | failed | rejected | selected."""
+
+    __tablename__ = "takes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shot_id: Mapped[int] = mapped_column(ForeignKey("shots.id", ondelete="CASCADE"))
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"),
+                                               nullable=True)
+    branch: Mapped[str] = mapped_column(String(1), default="B")
+    provider: Mapped[str] = mapped_column(String(50), default="")
+    model: Mapped[str] = mapped_column(String(100), default="")
+    asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id", ondelete="SET NULL"),
+                                                 nullable=True)
+    seed: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    duration_s: Mapped[float] = mapped_column(Float, default=0.0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    status: Mapped[str] = mapped_column(String(20), default="queued")
+    test_run: Mapped[bool] = mapped_column(Boolean, default=False)  # US-006-01
+    params: Mapped[dict] = mapped_column(JSON, default=dict)
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class Render(Base):
     """Рендер серії: animatic | final | short (FR-005-02)."""
 

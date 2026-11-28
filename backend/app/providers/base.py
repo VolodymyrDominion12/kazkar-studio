@@ -80,13 +80,16 @@ class VideoProvider(Protocol):
         **opts,
     ) -> ProviderResult: ...
 
-    def estimate_cost(self, duration_s: float, resolution: str = "720p") -> float: ...
+    def estimate_cost(self, duration_s: float, resolution: str = "720p",
+                      model: str | None = None, native_audio: bool = False) -> float: ...
 
 
 class LipSyncProvider(Protocol):
     name: str
 
     async def lipsync(self, image_or_video: bytes, audio: bytes, **opts) -> ProviderResult: ...
+
+    def estimate_cost(self, audio_s: float) -> float: ...
 
 
 class MusicProvider(Protocol):

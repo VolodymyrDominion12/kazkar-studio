@@ -83,3 +83,37 @@ def tone_wav(duration_s: float, freq: float = 220.0, silence_s: tuple[float, flo
         w.setframerate(rate)
         w.writeframes(bytes(frames))
     return buf.getvalue()
+
+
+def pad_to_wav(data: bytes, min_s: float) -> bytes:
+    """Доповнити аудіо тишею до min_s (вимога деяких моделей ліпсінку)."""
+    with tempfile.TemporaryDirectory() as d:
+        src, dst = Path(d) / "in.audio", Path(d) / "out.wav"
+        src.write_bytes(data)
+        _run(["ffmpeg", "-hide_banner", "-nostdin", "-y", "-i", str(src), "-af",
+              f"apad=whole_dur={min_s:.3f}", "-ar", str(SAMPLE_RATE), "-ac", "1",
+              "-c:a", "pcm_s16le", str(dst)])
+        return dst.read_bytes()
+
+
+def mix_at(clips: list[tuple[float, bytes]], total_s: float) -> bytes:
+    """Звести кліпи на їхні позиції (с) в одну WAV-доріжку тривалістю total_s."""
+    with tempfile.TemporaryDirectory() as d:
+        inputs, filters, labels = [], [], []
+        for i, (start, data) in enumerate(clips):
+            p = Path(d) / f"c{i}.audio"
+            p.write_bytes(data)
+            inputs += ["-i", str(p)]
+            filters.append(f"[{i}:a]aresample={SAMPLE_RATE},aformat=channel_layouts=mono,"
+                           f"adelay={max(0, round(start * 1000))}:all=1[a{i}]")
+            labels.append(f"[a{i}]")
+        n = len(clips)
+        inputs += ["-f", "lavfi", "-t", f"{total_s:.3f}", "-i",
+                   f"anullsrc=r={SAMPLE_RATE}:cl=mono"]
+        labels.append(f"[{n}:a]")
+        filters.append(f"{''.join(labels)}amix=inputs={len(labels)}:normalize=0:"
+                       f"duration=longest,atrim=0:{total_s:.3f}[out]")
+        dst = Path(d) / "mix.wav"
+        _run(["ffmpeg", "-hide_banner", "-nostdin", "-y", *inputs, "-filter_complex",
+              ";".join(filters), "-map", "[out]", "-c:a", "pcm_s16le", str(dst)])
+        return dst.read_bytes()
