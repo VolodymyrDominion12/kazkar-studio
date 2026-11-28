@@ -81,6 +81,16 @@ async def test_clean_episode_can_publish(client, made):
     await make_all_real()
     res = await check(client, ep)
     assert res == {"ok": True, "errors": 0, "warnings": 0, "issues": []}
+    r = await client.post(f"/api/v1/episodes/{ep}/stages/publish/approve")
+    assert r.status_code == 409 and "не опубліковано" in r.json()["detail"]  # spec 009
+    from test_api_publish import connect
+
+    await connect(client)
+    pub = (await client.post(f"/api/v1/episodes/{ep}/publications")).json()
+    await client.patch(f"/api/v1/publications/{pub['id']}",
+                       json={"made_for_kids": True, "synthetic": False, "privacy": "public"})
+    job = (await client.post(f"/api/v1/publications/{pub['id']}/publish")).json()
+    assert job["status"] == "done", job
     await approve(client, ep, Stage.PUBLISH)
     stages = (await client.get(f"/api/v1/episodes/{ep}/stages")).json()
     assert stages[ORDER.index(Stage.PUBLISH)]["status"] == "approved"

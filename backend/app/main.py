@@ -8,6 +8,7 @@ from app.api import (
     bible,
     generation,
     ledger,
+    publish,
     script,
     series,
     shorts,
@@ -42,6 +43,8 @@ app.include_router(ledger.router)
 app.include_router(generation.router)
 app.include_router(assembly.router)
 app.include_router(shorts.router)
+app.include_router(publish.router)
+app.include_router(publish.oauth)
 app.include_router(ui.router)
 
 

@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+{% block title %}Публікація — серія {{ ep.number }}{% endblock %}
+{% block content %}
+  {% set tab = 'publish' %}
+  {% include "_episode_nav.html" %}
+
+  {% set status_ua = {'draft': 'чернетка', 'uploading': 'завантажується', 'processing': 'обробляється',
+                      'scheduled': 'заплановано', 'published': 'опубліковано', 'private': 'завантажено (приватне)',
+                      'failed': 'помилка'} %}
+  {% set status_cls = {'draft': 'not_started', 'uploading': 'review', 'processing': 'review',
+                       'scheduled': 'draft', 'published': 'approved', 'private': 'draft', 'failed': 'review'} %}
+
+  <section class="card">
+    <h3>🚀 Публікація на YouTube <span class="st {{ publish_status }}">{{ status_titles[publish_status] }}</span></h3>
+    {% if account.connected %}
+      <p>📺 Канал: <b>{{ account.channel_title }}</b>
+        {% if not account.real %}<span class="meta">— тестовий (Fake): нічого не потрапляє на справжній YouTube. Додайте <code>YOUTUBE_CLIENT_ID/SECRET</code> у <code>.env</code>.</span>{% endif %}</p>
+    {% else %}
+      <p>📺 Канал не підключено. <a href="/settings#publish">Підключити YouTube</a></p>
+    {% endif %}
+    <p class="meta">Квота сьогодні ({{ quota.day }}, тихоокеанський час): завантажень {{ quota.uploads }}/{{ quota.uploads_limit }} ·
+      інших запитів {{ quota.units }}/{{ quota.units_limit }} одиниць (обкладинка ≈ 50, плейлист 50, статус 1).</p>
+    {% if not can_publish %}
+      <p>🔒 Публікація відкривається після затвердження монтажу (зараз: {{ status_titles[assembly_status] }}).</p>
+    {% endif %}
+    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center">
+      {% if not has_episode_pub %}
+        <button hx-post="/episodes/{{ ep.id }}/publish/new" hx-target="#pub-msg">+ Публікація серії</button>
+      {% endif %}
+      {% if free_shorts %}
+      <form hx-post="/episodes/{{ ep.id }}/publish/new" hx-target="#pub-msg" style="margin:0; align-items:center">
+        <select name="short_id">{% for s in free_shorts %}<option value="{{ s.id }}">📱 {{ s.title }}</option>{% endfor %}</select>
+        <button class="ghost">+ Публікація Short</button>
+      </form>
+      {% endif %}
+      {% if publish_status != 'approved' and pubs|selectattr('status', 'in', ['scheduled', 'published'])|selectattr('short_id', 'none')|list %}
+        <button class="approve" hx-post="/episodes/{{ ep.id }}/publish/approve" hx-target="#pub-msg">✅ Затвердити етап «Публікація»</button>
+      {% endif %}
+    </div>
+    <div id="pub-msg"></div>
+  </section>
+
+  {% for p in pubs %}
+  {% set editable = p.status in ('draft', 'failed') %}
+  <section class="card pub-row" id="pub-{{ p.id }}">
+    <div class="pub-thumb">
+      {% if p.thumbnail_asset_id %}<img src="/api/v1/publications/{{ p.id }}/thumbnail?v={{ p.thumbnail_asset_id }}" alt="Обкладинка" class="{{ 'vertical' if p.short_id or ep.aspect == '9:16' else '' }}">
+      {% else %}<div class="placeholder">без обкладинки<br><span class="meta">YouTube візьме кадр сам</span></div>{% endif %}
+      {% if editable %}
+      <form hx-post="/publications/{{ p.id }}/thumb-frame" hx-target="#pub-msg-{{ p.id }}" style="align-items:center">
+        <label class="meta">кадр на <input name="at_s" value="1" style="width:46px"> с</label><button class="ghost">🖼️</button>
+      </form>
+      <form hx-post="/publications/{{ p.id }}/thumb-generate" hx-target="#pub-msg-{{ p.id }}" hx-disabled-elt="find button">
+        <input name="prompt" placeholder="опис для генерації" style="width:100%"><button class="ghost">✨ Згенерувати</button>
+      </form>
+      <form hx-post="/publications/{{ p.id }}/thumb-upload" hx-encoding="multipart/form-data" hx-trigger="change" hx-target="#pub-msg-{{ p.id }}">
+        <input type="file" name="file" accept=".jpg,.jpeg,.png" title="JPEG/PNG до 2 МБ">
+      </form>
+      {% endif %}
+    </div>
+    <div>
+      <h3>{{ '📱 Short: ' ~ short_titles.get(p.short_id, '') if p.short_id else '🎬 Серія' }}
+        <span class="st {{ status_cls.get(p.status, '') }}">{{ status_ua.get(p.status, p.status) }}</span>
+        {% if p.status == 'uploading' %}<span class="meta">{{ (p.progress * 100)|round|int }}%</span>{% endif %}
+      </h3>
+      {% if p.url %}<p>🔗 <a href="{{ p.url }}" target="_blank" rel="noopener">{{ p.url }}</a>
+        {% if p.status == 'scheduled' %}<span class="meta">· вийде {{ p.publish_at_local.replace('T', ' ') }}</span>{% endif %}
+        <button class="ghost" hx-post="/publications/{{ p.id }}/refresh" hx-target="#pub-msg-{{ p.id }}">🔄 Оновити статус</button></p>{% endif %}
+      {% if p.error %}<p class="err">⚠️ {{ p.error }}</p>{% endif %}
+
+      {% if editable %}
+      <form class="stack" hx-post="/publications/{{ p.id }}/edit" hx-target="#pub-msg-{{ p.id }}">
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center">
+          <input name="title" value="{{ p.title }}" maxlength="100" placeholder="Назва (до 100 символів)" style="flex:1; min-width:240px">
+          <button type="button" class="ghost" hx-post="/publications/{{ p.id }}/suggest" hx-target="#pub-msg-{{ p.id }}" hx-disabled-elt="this">✨ Запропонувати (LLM)</button>
+        </div>
+        <textarea name="description" rows="6" placeholder="Опис; таймкоди додаються зі сцен">{{ p.description }}</textarea>
+        <input name="tags" value="{{ p.tags|join(', ') }}" placeholder="теги через кому (разом до 500 символів)">
+
+        <fieldset class="choice {{ 'missing' if p.made_for_kids is none else '' }}">
+          <legend>Створено для дітей? <b>обов'язково</b></legend>
+          <label><input type="radio" name="made_for_kids" value="yes" {% if p.made_for_kids == true %}checked{% endif %}> Так, це для дітей</label>
+          <label><input type="radio" name="made_for_kids" value="no" {% if p.made_for_kids == false %}checked{% endif %}> Ні</label>
+          <span class="meta">Для дітей: без персоналізованої реклами й коментарів (COPPA).</span>
+        </fieldset>
+        <fieldset class="choice {{ 'missing' if p.synthetic is none else '' }}">
+          <legend>Позначка «змінений або синтетичний вміст»</legend>
+          <label><input type="radio" name="synthetic" value="yes" {% if p.synthetic == true %}checked{% endif %}> Позначити</label>
+          <label><input type="radio" name="synthetic" value="no" {% if p.synthetic == false %}checked{% endif %}> Не позначати</label>
+          <span class="meta">💡 {{ 'Рекомендуємо позначити. ' if p.synthetic_suggested else '' }}{{ p.synthetic_hint }}</span>
+        </fieldset>
+
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center">
+          <label class="meta">доступ <select name="privacy">
+            {% for v, t in [('private', 'приватне'), ('unlisted', 'за посиланням'), ('public', 'публічне')] %}
+            <option value="{{ v }}" {% if p.privacy == v %}selected{% endif %}>{{ t }}</option>{% endfor %}
+          </select></label>
+          <label class="meta">або за розкладом <input type="datetime-local" name="publish_at" value="{{ p.publish_at_local }}"></label>
+          <span class="meta">(Київ; до цього моменту відео приватне)</span>
+          <label class="meta">плейлист <select name="playlist_id" id="pl-{{ p.id }}">
+            <option value="{{ p.playlist_id }}">{{ p.playlist_id or '— без плейлиста —' }}</option></select></label>
+          {% if account.connected %}<button type="button" class="ghost" hx-get="/publish/playlists-options?selected={{ p.playlist_id }}" hx-target="#pl-{{ p.id }}">📋 Мої плейлисти</button>{% endif %}
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap">
+          <button class="ghost">💾 Зберегти</button>
+          <button type="button" hx-post="/publications/{{ p.id }}/publish" hx-target="#pub-msg-{{ p.id }}" hx-disabled-elt="this"
+            {% if p.problems %}disabled title="Спершу усуньте причини нижче"{% endif %}>🚀 Завантажити на YouTube</button>
+          <button type="button" class="danger" hx-post="/publications/{{ p.id }}/delete" hx-target="#pub-msg-{{ p.id }}" hx-confirm="Видалити чернетку?">Видалити</button>
+        </div>
+      </form>
+      {% if p.problems %}
+        <ul class="warnings">{% for pr in p.problems %}<li>⛔ {{ pr }}</li>{% endfor %}</ul>
+      {% else %}<p class="meta">✓ Усі перевірки пройдено: ліцензії чисті, поля заповнені, квоти достатньо.</p>{% endif %}
+      {% else %}
+        <p><b>{{ p.title }}</b></p>
+        <pre class="desc">{{ p.description }}</pre>
+        <p class="meta">Для дітей: {{ 'так' if p.made_for_kids else 'ні' }} · синтетичний вміст: {{ 'позначено' if p.synthetic else 'ні' }} ·
+          {% if p.remote.processing_status %}обробка: {{ p.remote.processing_status }} · {% endif %}
+          {% if p.remote.thumbnail_set %}обкладинка ✓ · {% endif %}{% if p.remote.playlist_added %}у плейлисті ✓{% endif %}</p>
+      {% endif %}
+      <div id="pub-msg-{{ p.id }}"></div>
+    </div>
+  </section>
+  {% else %}
+    <p class="meta">Ще немає жодної публікації.</p>
+  {% endfor %}
+
+  <style>
+    .pub-row { display:grid; grid-template-columns:240px 1fr; gap:14px; }
+    .pub-thumb img { width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:8px; background:#111; }
+    .pub-thumb img.vertical { aspect-ratio:9/16; max-width:160px; }
+    .pub-thumb .placeholder { aspect-ratio:16/9; display:flex; flex-direction:column; align-items:center; justify-content:center; background:#eee; border-radius:8px; }
+    .pub-thumb form { margin-top:6px; display:flex; gap:4px; flex-wrap:wrap; }
+    .pub-row h3 { margin-top:0; }
+    fieldset.choice { border:1px solid var(--line); border-radius:8px; padding:6px 10px; display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+    fieldset.choice.missing { border-color:#d9534f; background:#fff5f5; }
+    pre.desc { white-space:pre-wrap; font-family:inherit; background:#f7f4ef; padding:8px; border-radius:6px; }
+    @media (max-width: 700px) { .pub-row { grid-template-columns:1fr; } }
+  </style>
+{% endblock %}

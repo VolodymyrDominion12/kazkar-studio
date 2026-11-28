@@ -14,6 +14,24 @@
     <p class="meta">API-ключі зберігаються лише в <code>.env</code> (Конституція, ст. 8) і тут не показуються.</p>
   </section>
 
+  <section class="card" id="publish">
+    <h3>📺 YouTube-канал (spec 009)</h3>
+    {% if publish_error %}<p class="err">⚠️ Google відхилив підключення: {{ publish_error }}</p>{% endif %}
+    {% if publish_account.connected %}
+      <p>✅ Підключено: <b>{{ publish_account.channel_title }}</b> <code class="meta">{{ publish_account.channel_id }}</code>
+        {% if not publish_account.real %}<span class="meta">— тестовий канал (Fake)</span>{% endif %}</p>
+      <button class="danger" hx-post="/publish/disconnect" hx-target="#publish-msg" hx-confirm="Відключити канал і видалити токени?">Відключити</button>
+    {% else %}
+      <p><a href="/publish/youtube/connect" style="display:inline-block; padding:8px 14px; border-radius:8px; background:var(--ok); color:#fff; text-decoration:none">🔗 Підключити {{ 'YouTube' if publish_account.real else 'тестовий канал' }}</a></p>
+      {% if not publish_account.real %}<p class="meta">Для справжнього YouTube: створіть OAuth-клієнт «Web application» у Google Cloud Console
+        (YouTube Data API v3), redirect URI <code>{PUBLIC_BASE_URL}/publish/youtube/callback</code>, і додайте
+        <code>YOUTUBE_CLIENT_ID</code> та <code>YOUTUBE_CLIENT_SECRET</code> у <code>.env</code>.</p>{% endif %}
+    {% endif %}
+    <p class="meta">Квота сьогодні: завантажень {{ quota.uploads }}/{{ quota.uploads_limit }}, інших запитів {{ quota.units }}/{{ quota.units_limit }} одиниць.
+      Токени зберігаються у файлі поза БД (Конституція, ст. 8).</p>
+    <div id="publish-msg"></div>
+  </section>
+
   <section class="card">
     <h3>Тарифи й ліцензії (FR-010-06)</h3>
     <p class="meta">Початкові дані — з <code>docs/PROVIDERS.md</code>. Після оплати тарифу оновіть його тут: ліцензійна перевірка серії враховує ці позначки.</p>

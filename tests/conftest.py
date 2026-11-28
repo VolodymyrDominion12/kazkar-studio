@@ -41,7 +41,8 @@ def s3_endpoint():
 
 
 @pytest.fixture
-def media(s3_endpoint, monkeypatch):
+def media(s3_endpoint, monkeypatch, tmp_path):
+    monkeypatch.setenv("YOUTUBE_TOKEN_FILE", str(tmp_path / "secrets" / "youtube_token.json"))
     monkeypatch.setenv("S3_ENDPOINT", s3_endpoint)
     monkeypatch.setenv("S3_BUCKET", "test-media")
     get_settings.cache_clear()

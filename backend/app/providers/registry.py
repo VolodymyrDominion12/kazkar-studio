@@ -11,6 +11,8 @@ from app.providers.fal_image import FalImage
 from app.providers.fal_post import FalInterpolate, FalMusic, FalSfx, FalUpscale
 from app.providers.fal_video import FalLipSync, FalVideo
 from app.providers.local_post import LocalInterpolate, LocalUpscale
+from app.providers.youtube import YouTubePublisher
+from app.providers.youtube import configured as youtube_configured
 
 _REGISTRY: dict[str, dict[str, type]] = {
     "llm": {"fake": fake.FakeLLM, "anthropic": AnthropicLLM},  # далі: "openai", "gemini"
@@ -22,6 +24,7 @@ _REGISTRY: dict[str, dict[str, type]] = {
     "sfx": {"fake": fake.FakeSfx, "fal": FalSfx},
     "upscale": {"ffmpeg": LocalUpscale, "fal": FalUpscale},  # далі: "video2x", "comfyui"
     "interpolate": {"ffmpeg": LocalInterpolate, "fal": FalInterpolate},
+    "publish": {"fake": fake.FakePublisher, "youtube": YouTubePublisher},  # spec 009; далі TikTok
 }
 LOCAL = {"fake", "ffmpeg"}  # працюють без ключів
 
@@ -36,15 +39,17 @@ _KEY_FOR = {
     "fal": "fal_key",
     "comfyui": "comfyui_url",
     "comfyui_wan22": "comfyui_url",
+    "youtube": youtube_configured,  # client id/secret у .env або JSON-файл Google
 }
 
 
 def available(kind: str) -> list[str]:
     s = get_settings()
-    return [
-        name for name in _REGISTRY.get(kind, {})
-        if name in LOCAL or getattr(s, _KEY_FOR.get(name, ""), "")
-    ]
+    def has_key(name: str) -> bool:
+        key = _KEY_FOR.get(name, "")
+        return bool(key(s)) if callable(key) else bool(getattr(s, key, ""))
+
+    return [name for name in _REGISTRY.get(kind, {}) if name in LOCAL or has_key(name)]
 
 
 def get(kind: str, name: str | None = None):
@@ -62,6 +67,7 @@ def get_strict(kind: str, name: str):
     if name not in _REGISTRY.get(kind, {}):
         raise ProviderUnavailable(f"Невідомий провайдер {kind}: {name}")
     if name not in available(kind):
-        env = _KEY_FOR.get(name, "").upper()
+        key = _KEY_FOR.get(name, "")
+        env = "YOUTUBE_CLIENT_ID/SECRET" if callable(key) else key.upper()
         raise ProviderUnavailable(f"Провайдер {name} не налаштовано: додайте {env} у .env")
     return _REGISTRY[kind][name]()

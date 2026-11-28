@@ -432,3 +432,66 @@ class BudgetSettings(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     monthly_limit_usd: Mapped[float] = mapped_column(Float, default=40.0)
     episode_limit_usd: Mapped[float] = mapped_column(Float, default=15.0)
+
+
+class PublishAccount(Base):
+    """US-009-01: підключений канал. Ст. 8: токени — у файлі token_ref, не в БД."""
+
+    __tablename__ = "publish_accounts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    provider: Mapped[str] = mapped_column(String(30), unique=True)  # youtube | fake
+    channel_id: Mapped[str] = mapped_column(String(100), default="")
+    channel_title: Mapped[str] = mapped_column(String(200), default="")
+    token_ref: Mapped[str] = mapped_column(String(500), default="")
+    oauth_state: Mapped[str] = mapped_column(String(100), default="")  # захист від CSRF
+    connected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Publication(Base):
+    """Spec 009: завантаження серії або Short. status: draft | uploading | processing |
+    scheduled | published | private | failed."""
+
+    __tablename__ = "publications"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    episode_id: Mapped[int] = mapped_column(ForeignKey("episodes.id", ondelete="CASCADE"))
+    short_id: Mapped[int | None] = mapped_column(ForeignKey("shorts.id", ondelete="CASCADE"),
+                                                 nullable=True)
+    provider: Mapped[str] = mapped_column(String(30), default="youtube")
+    title: Mapped[str] = mapped_column(String(200), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    tags: Mapped[list] = mapped_column(JSON, default=list)
+    language: Mapped[str] = mapped_column(String(10), default="uk")
+    category_id: Mapped[str] = mapped_column(String(10), default="1")  # Film & Animation
+    made_for_kids: Mapped[bool | None] = mapped_column(Boolean, nullable=True)  # FR-009-02
+    synthetic: Mapped[bool | None] = mapped_column(Boolean, nullable=True)  # FR-009-03
+    privacy: Mapped[str] = mapped_column(String(10), default="private")
+    publish_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    playlist_id: Mapped[str] = mapped_column(String(100), default="")
+    thumbnail_asset_id: Mapped[int | None] = mapped_column(
+        ForeignKey("assets.id", ondelete="SET NULL"), nullable=True)
+    thumbnail_source: Mapped[str] = mapped_column(String(20), default="")  # frame|generated|upload
+    video_asset_id: Mapped[int | None] = mapped_column(
+        ForeignKey("assets.id", ondelete="SET NULL"), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="draft")
+    progress: Mapped[float] = mapped_column(Float, default=0.0)
+    video_id: Mapped[str] = mapped_column(String(50), default="")
+    upload_session: Mapped[str] = mapped_column(Text, default="")  # URI resumable-сесії
+    remote: Mapped[dict] = mapped_column(JSON, default=dict)  # останній статус з YouTube
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
+                                                 onupdate=func.now())
+
+
+class ApiQuota(Base):
+    """FR-009-06: витрата квоти API (день — за тихоокеанським часом, як рахує Google)."""
+
+    __tablename__ = "api_quota"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    provider: Mapped[str] = mapped_column(String(30), default="youtube")
+    day: Mapped[str] = mapped_column(String(10))
+    method: Mapped[str] = mapped_column(String(50))
+    units: Mapped[int] = mapped_column(Integer, default=0)
+    publication_id: Mapped[int | None] = mapped_column(
+        ForeignKey("publications.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -30,6 +30,7 @@ def _load_handlers() -> None:
     from app.assembly import service as assembly_service  # noqa: F401  (spec 007)
     from app.assets import service as assets_service  # noqa: F401  (spec 004)
     from app.generation import service as generation_service  # noqa: F401  (spec 006)
+    from app.publishing import service as publishing_service  # noqa: F401  (spec 009)
     from app.script import service  # noqa: F401  (реєструє обробники spec 002)
     from app.shorts import service as shorts_service  # noqa: F401  (spec 008)
     from app.storyboard import service as storyboard_service  # noqa: F401  (spec 005)

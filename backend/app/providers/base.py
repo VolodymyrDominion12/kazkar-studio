@@ -131,3 +131,63 @@ class InterpolateProvider(Protocol):
     async def interpolate(self, video: bytes, factor: int = 2, **opts) -> ProviderResult: ...
 
     def estimate_cost(self, duration_s: float) -> float: ...
+
+
+# --- Spec 009: публікація ------------------------------------------------------------------
+
+@dataclass
+class UploadMeta:
+    """Метадані відео для videos.insert (FR-009-01..03, FR-009-05)."""
+
+    title: str
+    description: str = ""
+    tags: list[str] = field(default_factory=list)
+    category_id: str = "1"
+    language: str = "uk"
+    made_for_kids: bool = True
+    synthetic: bool = False
+    privacy: str = "private"
+    publish_at: str | None = None  # ISO 8601 UTC; лише з privacy=private
+
+
+@dataclass
+class RemoteStatus:
+    video_id: str
+    upload_status: str = ""  # uploaded | processed | failed | rejected | deleted
+    processing_status: str = ""  # processing | succeeded | failed | terminated
+    privacy: str = ""
+    publish_at: str | None = None
+    raw: dict = field(default_factory=dict)
+
+
+class PublishError(Exception):
+    """Відмова платформи публікації (квота, права, некоректні поля, мережа)."""
+
+    def __init__(self, message: str, reason: str = "", retryable: bool = False):
+        super().__init__(message)
+        self.reason = reason
+        self.retryable = retryable
+
+
+class PublishProvider(Protocol):
+    """US-009-01..04: канал відео-платформи. creds — словник токенів; адаптер може оновити
+    його на місці (новий access-токен), тож після виклику його треба зберегти."""
+
+    name: str
+
+    def auth_url(self, state: str, redirect_uri: str) -> str: ...
+
+    async def exchange_code(self, code: str, redirect_uri: str) -> dict: ...
+
+    async def channel(self, creds: dict) -> dict: ...
+
+    async def playlists(self, creds: dict) -> list[dict]: ...
+
+    async def upload(self, creds: dict, video: bytes, meta: UploadMeta, session: str = "",
+                     on_session=None, on_progress=None) -> str: ...
+
+    async def set_thumbnail(self, creds: dict, video_id: str, image: bytes, mime: str) -> None: ...
+
+    async def add_to_playlist(self, creds: dict, video_id: str, playlist_id: str) -> None: ...
+
+    async def video_status(self, creds: dict, video_id: str) -> RemoteStatus: ...

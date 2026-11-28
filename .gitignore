@@ -8,3 +8,7 @@ media/
 *.mp4
 *.wav
 client_secret*.json
+
+# Spec 009: OAuth-токени YouTube (ст. 8)
+.secrets/
+client_secret*.json

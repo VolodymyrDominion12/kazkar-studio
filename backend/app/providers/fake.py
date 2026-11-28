@@ -1,8 +1,16 @@
 """Fake-адаптери: дозволяють запускати й тестувати весь процес без ключів і без витрат."""
 
+import hashlib
 from typing import ClassVar
 
-from app.providers.base import LLMResult, ProviderResult, T
+from app.providers.base import (
+    LLMResult,
+    ProviderResult,
+    PublishError,
+    RemoteStatus,
+    T,
+    UploadMeta,
+)
 
 # Слова, на які реагує фейкова вікова перевірка (справжню робить LLM)
 _SCARY = ("кров", "смерт", "вбив", "збро", "монстр з'їв")
@@ -26,6 +34,16 @@ class FakeLLM:
         return LLMResult(value=text, provider=self.name, model="fake")
 
     async def structured(self, system: str, prompt: str, schema: type[T]) -> LLMResult[T]:
+        if schema.__name__ == "PublishMetaDraft":  # spec 009
+            first = next((ln.strip("# ").strip() for ln in prompt.splitlines()
+                          if ln.startswith("Назва серії:")), "Нова пригода")
+            title = first.replace("Назва серії:", "").strip() or "Нова пригода"
+            return LLMResult(value=schema.model_validate({
+                "title": f"{title} | Казка для малят",
+                "description": f"{title}. Тепла історія для дітей 4–7 років: дружба, "
+                               "турбота і маленькі відкриття.",
+                "tags": ["казка", "мультфільм", "для дітей", "українською"]}),
+                provider=self.name, model="fake")
         if schema.__name__ == "AgeCheckOut":
             found = [w for w in _SCARY if w in prompt.lower()]
             data = {"ok": not found,
@@ -198,3 +216,56 @@ class FakeSfx:
         return ProviderResult(data=tone_wav(duration_s, freq=880), mime="audio/wav",
                               provider=self.name, model="fake-foley", duration_s=duration_s,
                               license="test", commercial_ok=True, params={"prompt": prompt})
+
+
+class FakePublisher:
+    """Spec 009: тестовий канал у пам'яті — повний цикл без мережі й квоти Google."""
+
+    name = "fake"
+    videos: ClassVar[dict[str, dict]] = {}  # спільне для всіх екземплярів (як справжній канал)
+    PLAYLISTS: ClassVar[list[dict]] = [{"id": "PLfake-main", "title": "Пригоди (тестовий плейлист)"},
+                 {"id": "PLfake-shorts", "title": "Shorts (тестовий плейлист)"}]
+
+    def auth_url(self, state: str, redirect_uri: str) -> str:
+        return f"{redirect_uri}?code=fake-code&state={state}"
+
+    async def exchange_code(self, code: str, redirect_uri: str) -> dict:
+        if code != "fake-code":
+            raise PublishError("Невірний код авторизації")
+        return {"refresh_token": "fake-refresh", "access_token": "fake-access",
+                "expires_at": 4102444800}
+
+    async def channel(self, creds: dict) -> dict:
+        return {"id": "UCfake", "title": "Тестовий канал (Fake)"}
+
+    async def playlists(self, creds: dict) -> list[dict]:
+        return list(self.PLAYLISTS)
+
+    async def upload(self, creds: dict, video: bytes, meta: UploadMeta, session: str = "",
+                     on_session=None, on_progress=None) -> str:
+        if not video:
+            raise PublishError("Порожній файл")
+        if on_session:
+            await on_session(f"fake://upload/{hashlib.sha1(video).hexdigest()[:12]}")
+        if on_progress:
+            await on_progress(len(video) // 2, len(video))
+            await on_progress(len(video), len(video))
+        vid = "fake" + hashlib.sha1(video + meta.title.encode()).hexdigest()[:7]
+        FakePublisher.videos[vid] = {"meta": meta, "size": len(video), "thumbnail": None,
+                                     "playlists": []}
+        return vid
+
+    async def set_thumbnail(self, creds: dict, video_id: str, image: bytes, mime: str) -> None:
+        FakePublisher.videos[video_id]["thumbnail"] = (len(image), mime)
+
+    async def add_to_playlist(self, creds: dict, video_id: str, playlist_id: str) -> None:
+        FakePublisher.videos[video_id]["playlists"].append(playlist_id)
+
+    async def video_status(self, creds: dict, video_id: str) -> RemoteStatus:
+        v = FakePublisher.videos.get(video_id)
+        if v is None:
+            return RemoteStatus(video_id, "deleted")
+        m: UploadMeta = v["meta"]
+        return RemoteStatus(video_id, "processed", "succeeded",
+                            "private" if m.publish_at else m.privacy, m.publish_at,
+                            {"thumbnail": v["thumbnail"], "playlists": v["playlists"]})

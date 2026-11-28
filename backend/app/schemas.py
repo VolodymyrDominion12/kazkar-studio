@@ -633,3 +633,79 @@ class ShortsOut(BaseModel):
 
 class FavoriteIn(BaseModel):
     favorite: bool = True
+
+
+# --- Spec 009: публікація ---------------------------------------------------------------------
+
+class PublishAccountOut(BaseModel):
+    provider: str
+    connected: bool
+    channel_id: str
+    channel_title: str
+    connected_at: datetime | None
+    real: bool  # справжній YouTube (є ключі) чи тестовий канал
+
+
+class PublicationIn(BaseModel):
+    short_id: int | None = None
+
+
+class PublicationPatch(BaseModel):
+    title: str | None = Field(default=None, max_length=200)
+    description: str | None = Field(default=None, max_length=10000)
+    tags: list[str] | None = Field(default=None, max_length=60)
+    language: str | None = Field(default=None, max_length=10)
+    category_id: str | None = Field(default=None, max_length=10)
+    made_for_kids: bool | None = None  # FR-009-02: явний вибір
+    synthetic: bool | None = None  # FR-009-03
+    privacy: Literal["private", "unlisted", "public"] | None = None
+    publish_at: datetime | None = None  # FR-009-05 (з часовим поясом або PUBLISH_TIMEZONE)
+    clear_publish_at: bool = False
+    playlist_id: str | None = Field(default=None, max_length=100)
+
+
+class PublicationOut(BaseModel):
+    id: int
+    episode_id: int
+    short_id: int | None
+    provider: str
+    title: str
+    description: str
+    tags: list[str]
+    language: str
+    category_id: str
+    made_for_kids: bool | None
+    synthetic: bool | None
+    synthetic_hint: str
+    synthetic_suggested: bool
+    privacy: str
+    publish_at: datetime | None
+    publish_at_local: str
+    playlist_id: str
+    thumbnail_asset_id: int | None
+    thumbnail_source: str
+    status: str
+    progress: float
+    video_id: str
+    url: str
+    remote: dict
+    error: str
+    problems: list[str]
+
+
+class QuotaOut(BaseModel):
+    day: str
+    provider: str
+    units: int
+    units_limit: int
+    uploads: int
+    uploads_limit: int
+    by_method: dict[str, int]
+
+
+class ThumbFrameIn(BaseModel):
+    at_s: float = Field(default=1.0, ge=0)
+
+
+class ThumbGenerateIn(BaseModel):
+    prompt: str = Field(default="", max_length=500)

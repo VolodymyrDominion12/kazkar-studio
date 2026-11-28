@@ -434,3 +434,49 @@ async def test_shorts_page_flow(client, series, monkeypatch):  # spec 008, T6
     assert "#FFEE00" in (await client.get(f"/series/{series['id']}")).text
     assert "застарів" in (await client.get(f"/episodes/{ep}/shorts")).text  # стиль змінився
     get_settings.cache_clear()
+
+
+async def test_publish_page_flow(client, series):  # spec 009, T6
+    from test_api_publish import future
+    from test_api_shorts import assembled
+    from test_licensing import make_all_real
+
+    data = await assembled(client, series)
+    ep = data["ep"]
+    page = (await client.get(f"/episodes/{ep}/publish")).text
+    assert "🚀 Публікація" in page and "🔒 Публікація відкривається" in page
+    await _approve(client, ep, "assembly")
+    settings = (await client.get("/settings")).text
+    assert "Підключити тестовий канал" in settings
+    r = await client.get("/publish/youtube/connect")
+    await client.get(r.headers["location"].replace("http://localhost:8000", ""))
+    assert "Тестовий канал (Fake)" in (await client.get("/settings")).text
+
+    r = await client.post(f"/episodes/{ep}/publish/new")
+    assert r.headers.get("HX-Refresh") == "true"
+    page = (await client.get(f"/episodes/{ep}/publish")).text
+    assert "Створено для дітей?" in page and "fieldset class=\"choice missing\"" in page
+    assert "⛔ Ліцензія" in page
+    pub = (await client.get(f"/api/v1/episodes/{ep}/publications")).json()[0]
+    r = await client.post(f"/publications/{pub['id']}/suggest")
+    assert "Метадані для YouTube" in r.text and "готово" in r.text
+    r = await client.post(f"/publications/{pub['id']}/publish")
+    assert "Публікацію заблоковано" in r.text and "Ліцензія" in r.text
+    await make_all_real()
+    r = await client.post(f"/publications/{pub['id']}/edit", data={
+        "title": "Ранок Їжачка", "description": "Опис", "tags": "казка, для дітей",
+        "made_for_kids": "yes", "synthetic": "no", "privacy": "private",
+        "publish_at": future(), "playlist_id": "PLfake-main"})
+    assert r.headers.get("HX-Refresh") == "true"
+    opts = (await client.get("/publish/playlists-options", params={"selected": "PLfake-main"})).text
+    assert 'value="PLfake-main" selected' in opts
+    r = await client.post(f"/publications/{pub['id']}/thumb-frame", data={"at_s": "1"})
+    assert r.headers.get("HX-Refresh") == "true"
+    page = (await client.get(f"/episodes/{ep}/publish")).text
+    assert "Усі перевірки пройдено" in page
+    r = await client.post(f"/publications/{pub['id']}/publish")
+    assert "Завантаження на YouTube" in r.text and "готово" in r.text
+    page = (await client.get(f"/episodes/{ep}/publish")).text
+    assert "заплановано" in page and "https://youtu.be/" in page and "Затвердити етап" in page
+    r = await client.post(f"/episodes/{ep}/publish/approve")
+    assert r.headers.get("HX-Refresh") == "true"

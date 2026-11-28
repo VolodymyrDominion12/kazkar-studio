@@ -37,9 +37,12 @@ services:
     # Міграції БД (Alembic) перед стартом API — specs/001 T5
     command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
     env_file: .env
+    environment:
+      YOUTUBE_TOKEN_FILE: /secrets/youtube_token.json
     volumes:
       - ./backend:/code/backend
       - ./tests:/code/tests
+      - secrets:/secrets   # spec 009: OAuth-токени YouTube (ст. 8 — не в БД)
     ports:
       - "8000:8000"
     depends_on:
@@ -54,8 +57,11 @@ services:
     build: .
     command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=2
     env_file: .env
+    environment:
+      YOUTUBE_TOKEN_FILE: /secrets/youtube_token.json
     volumes:
       - ./backend:/code/backend
+      - secrets:/secrets
     depends_on:
       - api
       - redis
@@ -63,3 +69,4 @@ services:
 volumes:
   pgdata:
   miniodata:
+  secrets:

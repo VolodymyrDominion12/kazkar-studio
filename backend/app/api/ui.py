@@ -15,6 +15,7 @@ from app.api import assets as assets_api
 from app.api import bible as bible_api
 from app.api import generation as generation_api
 from app.api import ledger as ledger_api
+from app.api import publish as publish_api
 from app.api import script as script_api
 from app.api import series as series_api
 from app.api import shorts as shorts_api
@@ -70,7 +71,9 @@ JOB_KIND_UA = {"script.generate": "Генерація сценарію", "shotli
                "animatic.render": "Збірка аніматика", "generation.shots": "Генерація руху",
                "assembly.music": "Генерація музики", "assembly.sfx": "Фолі-звуки",
                "assembly.post": "Постобробка дублів", "assembly.render": "Фінальний рендер",
-               "assembly.export": "Експорт у DaVinci Resolve", "shorts.render": "Рендер Short"}
+               "assembly.export": "Експорт у DaVinci Resolve", "shorts.render": "Рендер Short",
+               "publish.suggest": "Метадані для YouTube", "publish.thumbnail": "Обкладинка",
+               "publish.upload": "Завантаження на YouTube"}
 BRANCH_UA = {"A": "A · діалог", "B": "B · рух", "C": "C · спокійний план"}
 
 STATUS_TITLES_UA = {
@@ -554,10 +557,13 @@ async def cancel_ui(job_id: int, request: Request, db: AsyncSession = Depends(ge
 async def settings_page(request: Request, db: AsyncSession = Depends(get_session)):
     from app.providers import registry
 
-    kinds = {k: registry.available(k) for k in ("llm", "tts", "image", "video")}
+    kinds = {k: registry.available(k) for k in ("llm", "tts", "image", "video", "publish")}
     return _render(request, "settings.html", {
         "accounts": await ledger_api.list_accounts(db), "available": kinds,
         "models": await assets_api.image_models(),
+        "publish_account": await publish_api.account_out(db),
+        "quota": await publish_api.quota(db),
+        "publish_error": request.query_params.get("publish_error", ""),
     })
 
 
@@ -938,3 +944,167 @@ async def subtitle_style_ui(series_id: int, request: Request,
                                               "error": "Перевірте стиль: кольори #RRGGBB, "
                                                        "розмір 24–160"})
     return await _refresh_or_error(request, series_api.patch_series(series_id, data, db))
+
+
+# --- Spec 009: публікація ----------------------------------------------------------------------
+
+@router.get("/episodes/{episode_id}/publish")
+async def publish_page(episode_id: int, request: Request, db: AsyncSession = Depends(get_session)):
+    from app.models import Publication, Short
+
+    ep = await _episode_or_404(db, episode_id)
+    statuses = await load_statuses(db, episode_id)
+    pubs = await publish_api.list_publications(episode_id, db)
+    used = {p.short_id for p in pubs if p.short_id}
+    shorts = (await db.scalars(select(Short).where(Short.episode_id == episode_id,
+                                                   Short.asset_id.is_not(None))
+                               .order_by(Short.id))).all()
+    titles = {s.id: s.title for s in shorts}
+    has_episode_pub = await db.scalar(select(Publication.id).where(
+        Publication.episode_id == episode_id, Publication.short_id.is_(None)).limit(1))
+    await db.commit()
+    return _render(request, "publish.html", {
+        "ep": ep, "pubs": pubs, "free_shorts": [s for s in shorts if s.id not in used],
+        "short_titles": titles, "has_episode_pub": bool(has_episode_pub),
+        "account": await publish_api.account_out(db), "quota": await publish_api.quota(db),
+        "can_publish": pl.can_start(pl.Stage.PUBLISH, statuses),
+        "publish_status": statuses[pl.Stage.PUBLISH],
+        "assembly_status": statuses[pl.Stage.ASSEMBLY],
+    })
+
+
+@router.post("/episodes/{episode_id}/publish/new")
+async def publication_new_ui(episode_id: int, request: Request, short_id: str = Form(""),
+                             db: AsyncSession = Depends(get_session)):
+    from app.schemas import PublicationIn
+
+    data = PublicationIn(short_id=int(short_id)) if short_id.isdigit() else None
+    return await _refresh_or_error(request, publish_api.create_publication(episode_id, data, db))
+
+
+def _yes_no(value: str) -> bool | None:
+    return {"yes": True, "no": False}.get(value)
+
+
+@router.post("/publications/{publication_id}/edit")
+async def publication_edit_ui(publication_id: int, request: Request, title: str = Form(""),
+                              description: str = Form(""), tags: str = Form(""),
+                              made_for_kids: str = Form(""), synthetic: str = Form(""),
+                              privacy: str = Form("private"), publish_at: str = Form(""),
+                              playlist_id: str = Form(""),
+                              db: AsyncSession = Depends(get_session)):
+    """US-009-02/03, FR-009-02/03/05: незаповнений вибір «для дітей» лишається порожнім."""
+    from datetime import datetime
+
+    from pydantic import ValidationError
+
+    from app.schemas import PublicationPatch
+
+    when = None
+    if publish_at.strip():
+        try:
+            when = datetime.fromisoformat(publish_at.strip())
+        except ValueError:
+            return _render(request, "_job.html", {"job": None, "error": "Некоректна дата"})
+    try:
+        data = PublicationPatch(
+            title=title.strip()[:200], description=description,
+            tags=[t.strip() for t in tags.split(",") if t.strip()][:60],
+            privacy=privacy if privacy in ("private", "unlisted", "public") else "private",
+            publish_at=when, clear_publish_at=when is None, playlist_id=playlist_id.strip())
+    except ValidationError:
+        return _render(request, "_job.html", {"job": None, "error": "Перевірте поля"})
+    if _yes_no(made_for_kids) is not None:
+        data.made_for_kids = _yes_no(made_for_kids)
+    if _yes_no(synthetic) is not None:
+        data.synthetic = _yes_no(synthetic)
+    return await _refresh_or_error(request, publish_api.patch_publication(publication_id, data,
+                                                                          db))
+
+
+@router.post("/publications/{publication_id}/suggest")
+async def publication_suggest_ui(publication_id: int, request: Request,
+                                 db: AsyncSession = Depends(get_session),
+                                 runner: jobs.JobRunner = Depends(jobs.get_runner)):
+    return await _job_or_error(request, publish_api.suggest(publication_id, db, runner))
+
+
+@router.post("/publications/{publication_id}/thumb-frame")
+async def thumb_frame_ui(publication_id: int, request: Request, at_s: str = Form("1"),
+                         db: AsyncSession = Depends(get_session)):
+    from app.schemas import ThumbFrameIn
+
+    return await _refresh_or_error(request, publish_api.thumbnail_frame(
+        publication_id, ThumbFrameIn(at_s=max(_num(at_s, 1.0) or 0, 0)), db))
+
+
+@router.post("/publications/{publication_id}/thumb-upload")
+async def thumb_upload_ui(publication_id: int, request: Request, file: UploadFile = File(...),
+                          db: AsyncSession = Depends(get_session)):
+    return await _refresh_or_error(request, publish_api.thumbnail_upload(publication_id, file,
+                                                                         db))
+
+
+@router.post("/publications/{publication_id}/thumb-generate")
+async def thumb_generate_ui(publication_id: int, request: Request, prompt: str = Form(""),
+                            db: AsyncSession = Depends(get_session),
+                            runner: jobs.JobRunner = Depends(jobs.get_runner)):
+    from app.schemas import ThumbGenerateIn
+
+    return await _job_or_error(request, publish_api.thumbnail_generate(
+        publication_id, ThumbGenerateIn(prompt=prompt.strip()[:500]), db, runner))
+
+
+@router.post("/publications/{publication_id}/publish")
+async def publication_publish_ui(publication_id: int, request: Request,
+                                 db: AsyncSession = Depends(get_session),
+                                 runner: jobs.JobRunner = Depends(jobs.get_runner)):
+    try:
+        job = await publish_api.publish(publication_id, db, runner)
+    except HTTPException as e:
+        if isinstance(e.detail, dict):  # FR-009-04: перелік причин
+            return _render(request, "_job.html", {
+                "job": None, "error": e.detail["message"] + ": " + "; ".join(
+                    e.detail["problems"])})
+        return _render(request, "_job.html", {"job": None, "error": e.detail})
+    return _render(request, "_job.html", {"job": job, "error": None})
+
+
+@router.post("/publications/{publication_id}/refresh")
+async def publication_refresh_ui(publication_id: int, request: Request,
+                                 db: AsyncSession = Depends(get_session)):
+    return await _refresh_or_error(request, publish_api.refresh(publication_id, db))
+
+
+@router.post("/publications/{publication_id}/delete")
+async def publication_delete_ui(publication_id: int, request: Request,
+                                db: AsyncSession = Depends(get_session)):
+    return await _refresh_or_error(request, publish_api.delete_publication(publication_id, db))
+
+
+@router.get("/publish/playlists-options")
+async def playlists_options_ui(request: Request, selected: str = "",
+                               db: AsyncSession = Depends(get_session)):
+    from markupsafe import escape  # назви плейлистів приходять ззовні
+
+    try:
+        items = await publish_api.playlists(db)
+    except HTTPException as e:
+        return Response(f'<option value="">⚠️ {escape(e.detail)}</option>',
+                        media_type="text/html")
+    opts = ['<option value="">— без плейлиста —</option>'] + [
+        f'<option value="{escape(p["id"])}"{" selected" if p["id"] == selected else ""}>'
+        f'{escape(p["title"])}</option>' for p in items]
+    return Response("".join(opts), media_type="text/html")
+
+
+@router.post("/publish/disconnect")
+async def publish_disconnect_ui(request: Request, db: AsyncSession = Depends(get_session)):
+    return await _refresh_or_error(request, publish_api.disconnect(db))
+
+
+@router.post("/episodes/{episode_id}/publish/approve")
+async def publish_approve_ui(episode_id: int, request: Request,
+                             db: AsyncSession = Depends(get_session)):
+    return await _refresh_or_error(request, series_api.approve_stage(
+        episode_id, pl.Stage.PUBLISH, db))

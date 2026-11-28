@@ -170,6 +170,11 @@ async def check_stage_artifacts(db: AsyncSession, episode_id: int, stage: pl.Sta
         if errors:
             raise pl.GateError(f"Ліцензійна перевірка: {len(errors)} проблемних асетів — "
                                "див. «Бюджет і ліцензії» серії")
+        from app.publishing.service import publish_problem  # spec 009
+
+        problem = await publish_problem(db, episode_id)
+        if problem:
+            raise pl.GateError(problem)
 
 
 def stages_out(statuses: dict) -> list[StageOut]:

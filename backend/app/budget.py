@@ -149,6 +149,10 @@ async def estimate_job(db: AsyncSession, kind: str, episode_id: int | None,
             from app.assembly.service import post_estimate, post_targets
 
             cost = post_estimate(await post_targets(db, episode_id, p.get("take_ids")), p)
+        case "publish.suggest":  # spec 009
+            cost = _llm_cost(6000, 1200)
+        case "publish.thumbnail":
+            cost = _image_price(True)
         case _:
             cost = 0.0  # рендери FFmpeg, обробка власних файлів
     return round(cost, 4)

@@ -44,6 +44,15 @@ class Settings(BaseSettings):
     # Spec 008: тривалість Shorts (FR-008-04). YouTube приймає до 180 с (⚠️ перевіряйте правила)
     shorts_min_s: float = 15.0
     shorts_max_s: float = 60.0
+    # Spec 009: YouTube. Ст. 8 — client id/secret лише тут; refresh-токен — у файлі
+    youtube_client_id: str = ""
+    youtube_client_secret: str = ""
+    youtube_client_secrets_file: str = ""  # JSON із Google Cloud Console (web або installed)
+    youtube_token_file: str = ".secrets/youtube_token.json"
+    public_base_url: str = "http://localhost:8000"  # для redirect_uri OAuth
+    youtube_uploads_per_day: int = 100  # окремий ліміт videos.insert
+    youtube_quota_per_day: int = 10000  # решта методів
+    publish_timezone: str = "Europe/Kyiv"
 
 
 @lru_cache
