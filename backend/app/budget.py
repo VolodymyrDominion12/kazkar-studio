@@ -141,6 +141,14 @@ async def estimate_job(db: AsyncSession, kind: str, episode_id: int | None,
             from app.generation.service import estimate as generation_estimate
 
             cost = await generation_estimate(db, episode_id, p)
+        case "assembly.music":  # spec 007
+            cost = registry.get("music").estimate_cost(float(p.get("duration_s") or 60))
+        case "assembly.sfx":
+            cost = registry.get("sfx").estimate_cost(float(p.get("duration_s") or 5))
+        case "assembly.post":
+            from app.assembly.service import post_estimate, post_targets
+
+            cost = post_estimate(await post_targets(db, episode_id, p.get("take_ids")), p)
         case _:
             cost = 0.0  # рендери FFmpeg, обробка власних файлів
     return round(cost, 4)

@@ -27,6 +27,7 @@ dev = [
     "pytest-asyncio>=0.23",
     "aiosqlite>=0.20",
     "moto[server]>=5.0",
+    "opentimelineio>=0.17",  # spec 007: перевірка .otio офіційною бібліотекою
     "ruff>=0.5",
 ]
 

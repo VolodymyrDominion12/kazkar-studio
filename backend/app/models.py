@@ -13,6 +13,7 @@ from sqlalchemy import (
     String,
     Table,
     Text,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -219,7 +220,38 @@ class Take(Base):
     test_run: Mapped[bool] = mapped_column(Boolean, default=False)  # US-006-01
     params: Mapped[dict] = mapped_column(JSON, default=dict)
     error: Mapped[str] = mapped_column(Text, default="")
+    # FR-007-02: результат постобробки (апскейл → інтерполяція → дефлікер), іде в монтаж
+    post_asset_id: Mapped[int | None] = mapped_column(
+        ForeignKey("assets.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Timeline(Base):
+    """FR-007-01: монтаж серії. data — редагований стан; otio — документ OpenTimelineIO."""
+
+    __tablename__ = "timelines"
+    episode_id: Mapped[int] = mapped_column(
+        ForeignKey("episodes.id", ondelete="CASCADE"), primary_key=True)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    otio: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
+                                                 onupdate=func.now())
+
+
+class SeriesTemplate(Base):
+    """FR-007-05: інтро, аутро, кінцева заставка, LUT серіалу (по одному кожного виду)."""
+
+    __tablename__ = "series_templates"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    series_id: Mapped[int] = mapped_column(ForeignKey("series.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(20))  # intro | outro | endcard | lut
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"))
+    duration_s: Mapped[float] = mapped_column(Float, default=0.0)
+    has_audio: Mapped[bool] = mapped_column(Boolean, default=False)
+    filename: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (UniqueConstraint("series_id", "kind", name="uq_series_templates_kind"),)
 
 
 class Render(Base):

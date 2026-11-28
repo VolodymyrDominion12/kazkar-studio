@@ -93,12 +93,41 @@ class LipSyncProvider(Protocol):
 
 
 class MusicProvider(Protocol):
+    """US-007-02: музика за промптом (ACE-Step)."""
+
     name: str
 
     async def music(self, prompt: str, duration_s: float, **opts) -> ProviderResult: ...
 
+    def estimate_cost(self, duration_s: float) -> float: ...
+
+
+class SfxProvider(Protocol):
+    """US-007-02: фолі-звуки з відео (MMAudio). Повертає аудіо (WAV)."""
+
+    name: str
+
+    async def foley(self, video: bytes, prompt: str, duration_s: float,
+                    **opts) -> ProviderResult: ...
+
+    def estimate_cost(self, duration_s: float) -> float: ...
+
 
 class UpscaleProvider(Protocol):
+    """FR-007-02, крок 1: апскейл до 1080p (SeedVR2 / Video2X)."""
+
     name: str
 
     async def upscale(self, video: bytes, scale: int = 2, **opts) -> ProviderResult: ...
+
+    def estimate_cost(self, duration_s: float) -> float: ...
+
+
+class InterpolateProvider(Protocol):
+    """FR-007-02, крок 2: інтерполяція кадрів (RIFE)."""
+
+    name: str
+
+    async def interpolate(self, video: bytes, factor: int = 2, **opts) -> ProviderResult: ...
+
+    def estimate_cost(self, duration_s: float) -> float: ...

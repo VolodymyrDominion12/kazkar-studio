@@ -35,6 +35,11 @@ class Settings(BaseSettings):
     fal_t2i_usd_per_mp: float = 0.005
     fal_edit_usd_per_image: float = 0.15
     fal_video_model: str = "kling-v3-standard"  # kling-v3-standard | kling-v3-pro | seedance-2 | wan-2.2
+    # Spec 007 — ⚠️ ціни fal на сторінках API не вказані: консервативні оцінки, уточніть у кабінеті
+    fal_music_usd_per_s: float = 0.0005  # ACE-Step (PROVIDERS.md: ≈ $1 за 83 хв)
+    fal_sfx_usd_per_s: float = 0.002  # MMAudio v2
+    fal_upscale_usd_per_s: float = 0.05  # SeedVR2 video → 1080p
+    fal_interpolate_usd_per_s: float = 0.01  # RIFE
     comfyui_url: str = ""
 
 

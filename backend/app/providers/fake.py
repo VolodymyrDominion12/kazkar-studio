@@ -163,3 +163,38 @@ class FakeLipSync:
         return ProviderResult(data=res.video, mime="video/mp4", provider=self.name,
                               model="fake-lipsync", duration_s=duration, license="test",
                               commercial_ok=True, params={"audio_s": duration})
+
+
+class FakeMusic:
+    """Справжній WAV: тихий «акорд» потрібної тривалості."""
+
+    name = "fake"
+
+    def estimate_cost(self, duration_s: float) -> float:
+        return 0.0
+
+    async def music(self, prompt: str, duration_s: float, **opts) -> ProviderResult:
+        from app.voice.audio import tone_wav
+
+        freq = 196 + sum(map(ord, prompt)) % 5 * 22
+        return ProviderResult(data=tone_wav(duration_s, freq=freq), mime="audio/wav",
+                              provider=self.name, model="fake-music", seed=opts.get("seed"),
+                              duration_s=duration_s, license="test", commercial_ok=True,
+                              params={"prompt": prompt, "instrumental": opts.get("instrumental")})
+
+
+class FakeSfx:
+    """Фолі-заглушка: короткий високий тон на всю довжину шоту."""
+
+    name = "fake"
+
+    def estimate_cost(self, duration_s: float) -> float:
+        return 0.0
+
+    async def foley(self, video: bytes, prompt: str, duration_s: float,
+                    **opts) -> ProviderResult:
+        from app.voice.audio import tone_wav
+
+        return ProviderResult(data=tone_wav(duration_s, freq=880), mime="audio/wav",
+                              provider=self.name, model="fake-foley", duration_s=duration_s,
+                              license="test", commercial_ok=True, params={"prompt": prompt})

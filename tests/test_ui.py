@@ -334,3 +334,59 @@ async def test_generation_page_flow(client, series):
     assert "готово" in r.text and "витрачено $" in r.text
     page = (await client.get(f"/episodes/{ep}/generation")).text
     assert page.count("/api/v1/takes/") >= 6 and "✓ обрано" in page and "🔁 Ще дубль" in page
+
+
+async def test_assembly_page_flow(client, series):  # spec 007, T7
+    from app.assembly.render import default_lut
+    from app.voice.audio import tone_wav
+    from test_api_assembly import select_all
+    from test_api_generation import build
+
+    data = await build(client, series)
+    ep, b = data["ep"], data["shots"]["B"]
+    page = (await client.get(f"/episodes/{ep}/assembly")).text
+    assert "🔒 Монтаж відкривається" in page and "✂️ Монтаж" in page
+    await select_all(client, ep)
+    await _approve(client, ep, "generation")
+
+    page = (await client.get(f"/episodes/{ep}/assembly")).text
+    assert "Фінальний рендер" in page and b["code"] in page and "Постобробка дублів" in page
+    r = await client.post(f"/episodes/{ep}/assembly/clip/{b['id']}", data={"in_s": "2", "out_s": "1"})
+    assert "пізніше за початок" in r.text
+    r = await client.post(f"/episodes/{ep}/assembly/clip/{b['id']}",
+                          data={"in_s": "0,4", "out_s": "2"})
+    assert r.headers.get("HX-Refresh") == "true"
+    r = await client.post(f"/episodes/{ep}/assembly/clip/{b['id']}/move", data={"direction": "up"})
+    assert r.headers.get("HX-Refresh") == "true"
+    assert "кількома словами" in (await client.post(f"/episodes/{ep}/assembly/music/generate",
+                                                    data={"prompt": "x"})).text
+    r = await client.post(f"/episodes/{ep}/assembly/music/generate",
+                          data={"prompt": "весела флейта", "instrumental": "1"})
+    assert "Генерація музики" in r.text and "готово" in r.text
+    r = await client.post(f"/episodes/{ep}/assembly/sfx/{b['id']}/upload",
+                          files={"file": ("step.wav", tone_wav(0.5), "audio/wav")})
+    assert r.headers.get("HX-Refresh") == "true"
+    r = await client.post(f"/episodes/{ep}/assembly/post",
+                          data={"upscale": "", "interpolate": "", "deflicker": "1"})
+    assert "Постобробка дублів" in r.text and "готово" in r.text
+    r = await client.post(f"/episodes/{ep}/assembly/settings", data={"grain": "8", "lut": "1"})
+    assert r.headers.get("HX-Refresh") == "true"
+    r = await client.post(f"/episodes/{ep}/assembly/render")
+    assert "Фінальний рендер" in r.text and "готово" in r.text
+    r = await client.post(f"/episodes/{ep}/assembly/export")
+    assert "Експорт у DaVinci Resolve" in r.text and "готово" in r.text
+    page = (await client.get(f"/episodes/{ep}/assembly")).text
+    assert "Затвердити монтаж" in page and "Пакет для Resolve" in page and "step.wav" in page
+    r = await client.post(f"/episodes/{ep}/assembly/approve")
+    assert r.headers.get("HX-Refresh") == "true"
+
+    sid = series["id"]
+    r = await client.post(f"/series/{sid}/templates/lut",
+                          files={"file": ("warm.cube", default_lut(3).encode(), "text/plain")})
+    assert r.headers.get("HX-Refresh") == "true"
+    r = await client.post(f"/series/{sid}/templates/endcard",
+                          files={"file": ("x.txt", b"x", "text/plain")})
+    assert "Підтримуються" in r.text
+    page = (await client.get(f"/series/{sid}")).text
+    assert "Шаблони серіалу" in page and "warm.cube" in page
+    assert (await client.post(f"/series/{sid}/templates/lut/delete")).headers.get("HX-Refresh")

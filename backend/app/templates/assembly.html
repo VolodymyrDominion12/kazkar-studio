@@ -1,0 +1,176 @@
+{% extends "base.html" %}
+{% block title %}Монтаж — серія {{ ep.number }}{% endblock %}
+{% block content %}
+  {% set tab = 'assembly' %}
+  {% include "_episode_nav.html" %}
+
+  {% if not can_edit %}
+  <section class="card">
+    <p>🔒 Монтаж відкривається, коли генерацію руху затверджено, а кожен шот має обраний дубль.
+      Оберіть дублі на вкладці <a href="/episodes/{{ ep.id }}/generation">«Генерація руху»</a>
+      і затвердьте етап на <a href="/episodes/{{ ep.id }}">сторінці етапів</a>
+      (зараз: {{ status_titles[generation_status] }}).</p>
+  </section>
+  {% endif %}
+
+  <section class="card">
+    <h3>✂️ Таймлайн <span class="st {{ assembly_status }}">{{ status_titles[assembly_status] }}</span></h3>
+    <div class="totals">
+      <div><b>{{ '%.1f'|format(tl.duration_s) }} с</b><span class="meta">загальна тривалість</span></div>
+      <div><b>{{ tl.clips|selectattr('shot_id')|list|length }}</b><span class="meta">кліпів у тілі серії</span></div>
+      <div><b>{{ tl.subtitles }}</b><span class="meta">субтитрів</span></div>
+      <div><b>{{ 'так' if tl.music else '—' }}</b><span class="meta">музика</span></div>
+    </div>
+    {% set total = tl.duration_s if tl.duration_s > 0 else 1 %}
+    <div class="tl-bar" title="Відео-доріжка">
+      {% for c in tl.clips %}<span class="tl-clip {{ c.kind }}" style="flex:{{ c.duration_s / total }}" title="{{ c.name }} · {{ c.duration_s }} с">{{ c.code if c.shot_id else c.kind }}</span>{% endfor %}
+    </div>
+    <div class="tl-bar audio" title="Звук">
+      {% for a in tl.audio %}<span class="tl-audio {{ a.role }}" style="left:{{ 100 * a.start_s / total }}%; width:{{ 100 * a.duration_s / total }}%" title="{{ a.name }}"></span>{% endfor %}
+    </div>
+    <p class="meta legend"><span class="tl-audio voice"></span> голос <span class="tl-audio music"></span> музика
+      <span class="tl-audio sfx"></span> SFX <span class="tl-audio template"></span> заставки</p>
+    {% if tl.warnings %}
+      <ul class="warnings">{% for w in tl.warnings %}<li>⚠️ {{ w }}</li>{% endfor %}</ul>
+    {% endif %}
+    <div style="display:flex; gap:8px; flex-wrap:wrap">
+      <a class="ghost-link" href="/api/v1/episodes/{{ ep.id }}/timeline.otio">⬇️ timeline.otio</a>
+      <a class="ghost-link" href="/api/v1/episodes/{{ ep.id }}/subtitles.srt">⬇️ subtitles.srt</a>
+      {% if can_edit %}<button class="ghost" hx-post="/episodes/{{ ep.id }}/assembly/reset" hx-target="#tl-msg"
+        hx-confirm="Повернути порядок шотів і обрізання за замовчуванням?">↺ Скинути порядок і обрізання</button>{% endif %}
+    </div>
+    <div id="tl-msg"></div>
+  </section>
+
+  {% for c in tl.clips %}
+  <section class="card clip-row">
+    <div class="clip-media">
+      {% if c.asset_id %}
+        {% if c.kind == 'endcard' %}<img src="/api/v1/assets/{{ c.asset_id }}/media" alt="">
+        {% else %}<video controls preload="none" src="/api/v1/assets/{{ c.asset_id }}/media#t={{ c.in_s }},{{ c.out_s }}"></video>{% endif %}
+      {% else %}<div class="placeholder">чорний кадр</div>{% endif %}
+    </div>
+    <div class="clip-info">
+      <h3><code>{{ c.code if c.shot_id else c.kind }}</code>
+        <span class="meta">· {{ c.name }} · старт {{ '%.2f'|format(c.start_s) }} с · {{ '%.2f'|format(c.duration_s) }} с
+          {% if c.media_duration_s %}з {{ '%.2f'|format(c.media_duration_s) }} с{% endif %}</span></h3>
+      {% if c.shot_id and can_edit %}
+      <form hx-post="/episodes/{{ ep.id }}/assembly/clip/{{ c.shot_id }}" hx-target="#clip-{{ c.shot_id }}" style="align-items:center">
+        <label class="meta">початок <input name="in_s" value="{{ c.in_s }}" style="width:70px"></label>
+        <label class="meta">кінець <input name="out_s" value="{{ c.out_s }}" style="width:70px"></label>
+        <button class="ghost">Обрізати</button>
+        <button class="ghost" type="button" hx-post="/episodes/{{ ep.id }}/assembly/clip/{{ c.shot_id }}/move" hx-vals='{"direction":"up"}' hx-target="#clip-{{ c.shot_id }}" {% if loop.first %}disabled{% endif %}>↑</button>
+        <button class="ghost" type="button" hx-post="/episodes/{{ ep.id }}/assembly/clip/{{ c.shot_id }}/move" hx-vals='{"direction":"down"}' hx-target="#clip-{{ c.shot_id }}" {% if loop.last %}disabled{% endif %}>↓</button>
+      </form>
+      <div class="sfx">
+        {% if c.sfx %}
+          <span class="meta">🔊 {{ c.sfx.label }}{% if c.sfx.commercial_ok == false %} · <span class="err">некомерційна ліцензія — блокує публікацію</span>{% endif %}</span>
+          <audio controls preload="none" src="/api/v1/assets/{{ c.sfx.asset_id }}/media"></audio>
+          <button class="danger" hx-post="/episodes/{{ ep.id }}/assembly/sfx/{{ c.shot_id }}/remove" hx-target="#clip-{{ c.shot_id }}">Прибрати SFX</button>
+        {% endif %}
+        {% if c.kind == 'take' %}
+        <form hx-post="/episodes/{{ ep.id }}/assembly/sfx/{{ c.shot_id }}/generate" hx-target="#clip-{{ c.shot_id }}" hx-disabled-elt="find button" style="align-items:center">
+          <input name="prompt" placeholder="Фолі: що звучить (за замовчуванням — дія шоту)" style="min-width:280px">
+          <button class="ghost" title="MMAudio: ваги CC BY-NC — для комерційного каналу краще власний файл">🔊 Фолі з відео</button>
+        </form>
+        {% endif %}
+        <form hx-post="/episodes/{{ ep.id }}/assembly/sfx/{{ c.shot_id }}/upload" hx-encoding="multipart/form-data" hx-trigger="change" hx-target="#clip-{{ c.shot_id }}" style="margin:0">
+          <label class="upload meta">📁 власний SFX <input type="file" name="file" accept=".mp3,.wav,.m4a,.ogg,.flac" hidden></label>
+        </form>
+      </div>
+      <div id="clip-{{ c.shot_id }}"></div>
+      {% endif %}
+    </div>
+  </section>
+  {% endfor %}
+
+  {% if can_edit %}
+  <section class="card">
+    <h3>🎵 Музика</h3>
+    {% if tl.music %}<p class="meta">Зараз: {{ tl.music.label }} · {{ '%.1f'|format(tl.music.duration_s or 0) }} с (циклиться до кінця серії, затухання 2 с)</p>
+      <audio controls preload="none" src="/api/v1/assets/{{ tl.music.asset_id }}/media"></audio>{% endif %}
+    <form hx-post="/episodes/{{ ep.id }}/assembly/music/generate" hx-target="#music-job" hx-disabled-elt="find button">
+      <input name="prompt" placeholder="Промпт ACE-Step: «тепла колискова, піано, дзвіночки, 70 bpm»" style="flex:1; min-width:320px">
+      <label class="meta"><input type="checkbox" name="instrumental" value="1" checked> без слів</label>
+      <button>Згенерувати музику</button>
+    </form>
+    <form hx-post="/episodes/{{ ep.id }}/assembly/music" hx-target="#music-job" style="align-items:center">
+      <select name="asset_id"><option value="">— без музики —</option>
+        {% for m in music_assets %}<option value="{{ m.id }}" {% if tl.music and tl.music.asset_id == m.id %}selected{% endif %}>#{{ m.id }} {{ m.s3_key.rsplit('/', 1)[-1] }}</option>{% endfor %}
+      </select>
+      <label class="meta">гучність <input name="volume" value="{{ tl.music.volume if tl.music else 0.25 }}" style="width:60px"></label>
+      <button class="ghost">Застосувати</button>
+    </form>
+    <form hx-post="/episodes/{{ ep.id }}/assembly/music/upload" hx-encoding="multipart/form-data" hx-trigger="change" hx-target="#music-job">
+      <label class="upload">📁 Завантажити свою музику <input type="file" name="file" accept=".mp3,.wav,.m4a,.ogg,.flac" hidden></label>
+    </form>
+    <div id="music-job"></div>
+  </section>
+
+  <section class="card">
+    <h3>✨ Постобробка дублів</h3>
+    <p class="meta">Порядок фіксований (FR-007-02): апскейл → інтерполяція → дефлікер. Оброблено {{ post_done }} з {{ post_ready }} дублів (плани C — уже аніматик).</p>
+    <form hx-post="/episodes/{{ ep.id }}/assembly/post" hx-target="#post-job" hx-disabled-elt="find button" style="align-items:center">
+      <label class="meta">апскейл <select name="upscale"><option value="">—</option><option value="ffmpeg" selected>локально (lanczos)</option>{% if fal %}<option value="fal">SeedVR2 (fal, платно)</option>{% endif %}</select></label>
+      <label class="meta">інтерполяція <select name="interpolate"><option value="">—</option><option value="ffmpeg">локально (змішування)</option>{% if fal %}<option value="fal">RIFE (fal, платно)</option>{% endif %}</select></label>
+      <label class="meta"><input type="checkbox" name="deflicker" value="1" checked> дефлікер</label>
+      <button>Обробити обрані дублі</button>
+    </form>
+    <div id="post-job"></div>
+  </section>
+  {% endif %}
+
+  <section class="card">
+    <h3>🎞️ Фінальний рендер</h3>
+    <p class="meta">MP4 {{ '1080×1920' if ep.aspect == '9:16' else '1920×1080' }} @25 fps · гучність −14 LUFS (YouTube) ·
+      LUT: {{ templates.lut.filename if templates.lut else 'вбудований «Kazkar warm»' }} ·
+      заставки: {% for k in ('intro', 'outro', 'endcard') %}{% if templates[k] %}{{ k }} {% endif %}{% endfor %}{% if not (templates.intro or templates.outro or templates.endcard) %}немає{% endif %}
+      (<a href="/series/{{ ep.series.id }}#templates">шаблони серіалу</a>)</p>
+    {% if can_edit %}
+    <form hx-post="/episodes/{{ ep.id }}/assembly/settings" hx-target="#final-job" style="align-items:center">
+      <label class="meta">зерно <input type="number" name="grain" min="0" max="20" value="{{ tl.render.grain }}" style="width:60px"></label>
+      <label class="meta"><input type="checkbox" name="lut" value="1" {% if tl.render.get('lut', true) %}checked{% endif %}> LUT</label>
+      <button class="ghost">Зберегти налаштування</button>
+    </form>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px">
+      <button hx-post="/episodes/{{ ep.id }}/assembly/render" hx-target="#final-job" hx-disabled-elt="this">🎞️ Фінальний рендер</button>
+      <button class="ghost" hx-post="/episodes/{{ ep.id }}/assembly/export" hx-target="#final-job" hx-disabled-elt="this">📦 Експорт у DaVinci Resolve</button>
+      {% if status.can_approve and assembly_status != 'approved' %}
+        <button class="approve" hx-post="/episodes/{{ ep.id }}/assembly/approve" hx-target="#final-job">✅ Затвердити монтаж</button>
+      {% endif %}
+    </div>
+    {% endif %}
+    <div id="final-job"></div>
+    {% if status.render %}
+      {% if status.problem %}<p class="err">{{ status.problem }}</p>{% endif %}
+      <video controls preload="metadata" class="final" src="/api/v1/renders/{{ status.render.id }}/file"></video>
+      <p class="meta">Рендер #{{ status.render.id }} · {{ '%.1f'|format(status.render.duration_s) }} с ·
+        <a href="/api/v1/renders/{{ status.render.id }}/file" download>⬇️ MP4</a></p>
+    {% endif %}
+    {% if status.export %}
+      <p class="meta">📦 <a href="/api/v1/exports/{{ status.export.id }}/file">Пакет для Resolve #{{ status.export.id }}</a>
+        (timeline.otio + FCPXML + SRT + media/; інструкція — README.txt)</p>
+    {% endif %}
+  </section>
+
+  <style>
+    .tl-bar { display:flex; height:34px; margin-top:14px; border-radius:6px; overflow:hidden; border:1px solid var(--line); }
+    .tl-bar.audio { position:relative; height:14px; margin-top:4px; background:#f3eee6; }
+    .tl-clip { display:flex; align-items:center; justify-content:center; font-size:11px; color:#fff;
+               background:#5d6f8a; border-right:1px solid #fff; overflow:hidden; white-space:nowrap; }
+    .tl-clip.animatic { background:var(--draft); } .tl-clip.gap { background:#222; }
+    .tl-clip.intro, .tl-clip.outro, .tl-clip.endcard { background:#7a5d8a; }
+    .tl-audio { position:absolute; top:2px; height:10px; border-radius:3px; opacity:.85; }
+    .legend .tl-audio { position:static; display:inline-block; width:14px; vertical-align:middle; }
+    .tl-audio.voice { background:var(--ok); } .tl-audio.music { background:#3a7ac9; top:4px; height:6px; }
+    .tl-audio.sfx { background:var(--review); } .tl-audio.template { background:#7a5d8a; }
+    .clip-row { display:grid; grid-template-columns:260px 1fr; gap:14px; }
+    .clip-media video, .clip-media img, .clip-media .placeholder { width:100%; aspect-ratio:{{ '9/16' if ep.aspect == '9:16' else '16/9' }}; background:#111; border-radius:8px; display:block; object-fit:contain; }
+    .clip-media .placeholder { display:flex; align-items:center; justify-content:center; color:#ddd; }
+    .clip-info h3 { margin-top:0; }
+    .sfx { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:6px; }
+    video.final { width:100%; max-width:860px; border-radius:8px; background:#111; margin-top:10px; }
+    a.ghost-link { font-size:14px; padding:6px 10px; border:1px solid var(--line); border-radius:8px; text-decoration:none; }
+    @media (max-width: 700px) { .clip-row { grid-template-columns:1fr; } }
+  </style>
+{% endblock %}

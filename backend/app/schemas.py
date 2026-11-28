@@ -455,3 +455,89 @@ class ForecastOut(BaseModel):
     expected_usd: float
     shots: int
     stability: dict[str, list[str]]
+
+
+# --- Spec 007: монтаж ---------------------------------------------------------------------
+
+class TimelineClipOut(BaseModel):
+    shot_id: int | None
+    code: str
+    kind: str  # take | animatic | gap | intro | outro | endcard
+    take_id: int | None
+    asset_id: int | None
+    start_s: float
+    duration_s: float
+    in_s: float
+    out_s: float
+    media_duration_s: float | None
+    name: str
+    sfx: dict | None = None
+
+
+class TimelineOut(BaseModel):
+    duration_s: float
+    body_start_s: float
+    body_end_s: float
+    clips: list[TimelineClipOut]
+    audio: list[dict]
+    subtitles: int
+    warnings: list[str]
+    music: dict | None
+    render: dict
+
+
+class ClipTrimIn(BaseModel):
+    in_s: float = Field(default=0.0, ge=0)
+    out_s: float | None = Field(default=None, gt=0)
+
+
+class MoveIn(BaseModel):
+    direction: Literal["up", "down"]
+
+
+class MusicIn(BaseModel):
+    asset_id: int
+    volume: float = Field(default=0.25, ge=0, le=1.5)
+
+
+class MusicGenerateIn(BaseModel):
+    prompt: str = Field(min_length=3, max_length=500)
+    duration_s: float | None = Field(default=None, ge=5, le=240)
+    instrumental: bool = True
+    seed: int | None = None
+
+
+class SfxGenerateIn(BaseModel):
+    prompt: str = Field(default="", max_length=500)
+
+
+class VolumeIn(BaseModel):
+    volume: float = Field(ge=0, le=1.5)
+
+
+class PostIn(BaseModel):
+    take_ids: list[int] | None = None
+    upscale: Literal["ffmpeg", "fal"] | None = None
+    interpolate: Literal["ffmpeg", "fal"] | None = None
+    factor: int = Field(default=2, ge=2, le=4)
+    deflicker: bool = True
+
+
+class RenderSettingsIn(BaseModel):
+    grain: int = Field(default=4, ge=0, le=20)
+    lut: bool = True
+
+
+class FinalStatusOut(BaseModel):
+    can_approve: bool
+    problem: str | None
+    render: RenderOut | None
+    export: RenderOut | None
+
+
+class TemplateOut(BaseModel):
+    kind: str
+    asset_id: int
+    duration_s: float
+    has_audio: bool
+    filename: str

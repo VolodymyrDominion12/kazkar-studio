@@ -128,6 +128,18 @@ async def check_stage_artifacts(db: AsyncSession, episode_id: int, stage: pl.Sta
         problem = await animatic_problem(db, episode_id)
         if problem:
             raise pl.GateError(problem)
+    if stage == pl.Stage.GENERATION:  # spec 007: монтаж — лише з обраними дублями всіх шотів
+        from app.assembly.service import generation_problem
+
+        problem = await generation_problem(db, episode_id)
+        if problem:
+            raise pl.GateError(problem)
+    if stage == pl.Stage.ASSEMBLY:  # spec 007: свіжий фінальний рендер
+        from app.assembly.service import final_problem
+
+        problem = await final_problem(db, await db.get(Episode, episode_id))
+        if problem:
+            raise pl.GateError(problem)
     if stage == pl.Stage.PUBLISH:  # Конституція ст. 6
         from app.licensing import blocking, license_check
 

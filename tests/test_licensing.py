@@ -38,7 +38,14 @@ async def made(client, series):
     await client.post(f"/api/v1/episodes/{ep}/storyboard/frames", json={"variants": 1})
     await approve(client, ep, Stage.STORYBOARD)
     await client.post(f"/api/v1/episodes/{ep}/animatic/render")
-    await approve(client, ep, Stage.ANIMATIC, Stage.GENERATION, Stage.ASSEMBLY)
+    await approve(client, ep, Stage.ANIMATIC)
+    await client.post(f"/api/v1/episodes/{ep}/generation/run")  # spec 006: дублі руху
+    for t in (await client.get(f"/api/v1/episodes/{ep}/takes")).json():
+        if t["status"] == "done":
+            await client.post(f"/api/v1/takes/{t['id']}/select")
+    await approve(client, ep, Stage.GENERATION)
+    await client.post(f"/api/v1/episodes/{ep}/final/render")  # spec 007: фінальний рендер
+    await approve(client, ep, Stage.ASSEMBLY)
     async with app.state.test_sessions() as db:
         ref = await db.get(ReferenceImage, ref_id)
     return {"ep": ep, "ref_asset": ref.asset_id}

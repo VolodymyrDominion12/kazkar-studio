@@ -27,6 +27,7 @@ def handler(kind: str):
 
 
 def _load_handlers() -> None:
+    from app.assembly import service as assembly_service  # noqa: F401  (spec 007)
     from app.assets import service as assets_service  # noqa: F401  (spec 004)
     from app.generation import service as generation_service  # noqa: F401  (spec 006)
     from app.script import service  # noqa: F401  (реєструє обробники spec 002)

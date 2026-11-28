@@ -9,7 +9,8 @@ from app.providers.base import ProviderResult
 
 EXT = {"audio/wav": "wav", "audio/mpeg": "mp3", "image/png": "png", "image/jpeg": "jpg",
        "image/webp": "webp", "video/mp4": "mp4", "audio/mp4": "m4a", "audio/x-m4a": "m4a",
-       "audio/ogg": "ogg", "audio/flac": "flac"}
+       "audio/ogg": "ogg", "audio/flac": "flac", "application/zip": "zip", "text/plain": "txt",
+       "video/quicktime": "mov", "video/webm": "webm"}
 
 
 async def plan_of(db: AsyncSession, result: ProviderResult) -> str:

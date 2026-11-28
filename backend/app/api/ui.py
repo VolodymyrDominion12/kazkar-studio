@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app import jobs
+from app.api import assembly as assembly_api
 from app.api import assets as assets_api
 from app.api import bible as bible_api
 from app.api import generation as generation_api
@@ -19,8 +20,9 @@ from app.api import series as series_api
 from app.api import storyboard as storyboard_api
 from app.api import voice as voice_api
 from app.api.series import check_stage_artifacts, load_statuses, save_statuses, stages_out
+from app.assembly import service as assembly_service
 from app.db import get_session
-from app.models import Character, Episode, Job, Location, Scene, ScriptVersion, Series
+from app.models import Asset, Character, Episode, Job, Location, Scene, ScriptVersion, Series
 from app.pipeline import stages as pl
 from app.schemas import (
     CharacterPatch,
@@ -29,8 +31,14 @@ from app.schemas import (
     GenerateIn,
     IdeaIn,
     LimitsIn,
+    MoveIn,
+    MusicGenerateIn,
+    MusicIn,
     PortraitIn,
+    PostIn,
     ProviderAccountPatch,
+    RenderSettingsIn,
+    SfxGenerateIn,
     SynthesizeIn,
     TestRunIn,
     TurnaroundIn,
@@ -58,7 +66,10 @@ JOB_KIND_UA = {"script.generate": "Генерація сценарію", "shotli
                "voice.process_upload": "Обробка запису", "assets.portrait": "Портрет героя",
                "assets.turnaround": "Розгортка ракурсів", "assets.location": "Кадри локації",
                "storyboard.frames": "Кадри сторіборду", "storyboard.edit": "Правка кадру",
-               "animatic.render": "Збірка аніматика", "generation.shots": "Генерація руху"}
+               "animatic.render": "Збірка аніматика", "generation.shots": "Генерація руху",
+               "assembly.music": "Генерація музики", "assembly.sfx": "Фолі-звуки",
+               "assembly.post": "Постобробка дублів", "assembly.render": "Фінальний рендер",
+               "assembly.export": "Експорт у DaVinci Resolve"}
 BRANCH_UA = {"A": "A · діалог", "B": "B · рух", "C": "C · спокійний план"}
 
 STATUS_TITLES_UA = {
@@ -110,7 +121,8 @@ async def series_page(series_id: int, request: Request, db: AsyncSession = Depen
     )
     if not s:
         raise HTTPException(404, "Серіал не знайдено")
-    return _render(request, "series.html", {"s": s})
+    templates_ = await assembly_service.templates_of(db, series_id)
+    return _render(request, "series.html", {"s": s, "templates": templates_})
 
 
 async def _episode_or_404(db: AsyncSession, episode_id: int) -> Episode:
@@ -624,3 +636,183 @@ async def generation_run_ui(episode_id: int, request: Request, model: str = Form
                       seed=int(seed) if seed.strip().lstrip("-").isdigit() else None)
     return await _job_or_error(request, generation_api.run_generation(episode_id, data, db,
                                                                       runner))
+
+
+# --- Spec 007: монтаж ------------------------------------------------------------------------
+
+async def _refresh_or_error(request: Request, coro):
+    """Правка через REST-обробник: успіх → перемалювати сторінку, помилка → текст."""
+    try:
+        await coro
+    except HTTPException as e:
+        detail = e.detail if isinstance(e.detail, str) else "Некоректні дані"
+        return _render(request, "_job.html", {"job": None, "error": detail})
+    return Response(headers={"HX-Refresh": "true"})
+
+
+def _num(value: str, default: float | None = None) -> float | None:
+    try:
+        return float(value.replace(",", "."))
+    except (AttributeError, ValueError):
+        return default
+
+
+@router.get("/episodes/{episode_id}/assembly")
+async def assembly_page(episode_id: int, request: Request,
+                        db: AsyncSession = Depends(get_session)):
+    ep = await _episode_or_404(db, episode_id)
+    statuses = await load_statuses(db, episode_id)
+    tl = await assembly_api.get_timeline(episode_id, db)
+    status = await assembly_api.final_status(episode_id, db)
+    music = (await db.scalars(select(Asset).where(
+        Asset.kind == "music", Asset.s3_key.like(f"episodes/{episode_id}/music/%"))
+        .order_by(Asset.id.desc()))).all()
+    takes = await assembly_service.selected_takes(db, episode_id)
+    return _render(request, "assembly.html", {
+        "ep": ep, "tl": tl, "status": status, "music_assets": music,
+        "can_edit": pl.can_start(pl.Stage.ASSEMBLY, statuses),
+        "assembly_status": statuses[pl.Stage.ASSEMBLY],
+        "generation_status": statuses[pl.Stage.GENERATION],
+        "templates": await assembly_service.templates_of(db, ep.series_id),
+        "post_ready": sum(1 for t in takes.values() if t.provider != "ffmpeg"),
+        "post_done": sum(1 for t in takes.values() if t.post_asset_id),
+        "fal": "fal" in registry_available("upscale"),
+    })
+
+
+def registry_available(kind: str) -> list[str]:
+    from app.providers import registry
+
+    return registry.available(kind)
+
+
+@router.post("/episodes/{episode_id}/assembly/clip/{shot_id}")
+async def clip_trim_ui(episode_id: int, shot_id: int, request: Request, in_s: str = Form("0"),
+                       out_s: str = Form(""), db: AsyncSession = Depends(get_session)):
+    from app.schemas import ClipTrimIn
+
+    start, end = _num(in_s, 0.0), _num(out_s)
+    if start is None or start < 0 or (end is not None and end <= start):
+        return _render(request, "_job.html", {"job": None,
+                                              "error": "Кінець має бути пізніше за початок"})
+    return await _refresh_or_error(request, assembly_api.trim_clip(
+        episode_id, shot_id, ClipTrimIn(in_s=start, out_s=end), db))
+
+
+@router.post("/episodes/{episode_id}/assembly/clip/{shot_id}/move")
+async def clip_move_ui(episode_id: int, shot_id: int, request: Request,
+                       direction: str = Form(...), db: AsyncSession = Depends(get_session)):
+    if direction not in ("up", "down"):
+        raise HTTPException(422)
+    return await _refresh_or_error(request, assembly_api.move_clip(
+        episode_id, shot_id, MoveIn(direction=direction), db))
+
+
+@router.post("/episodes/{episode_id}/assembly/reset")
+async def timeline_reset_ui(episode_id: int, request: Request,
+                            db: AsyncSession = Depends(get_session)):
+    return await _refresh_or_error(request, assembly_api.reset_timeline(episode_id, db))
+
+
+@router.post("/episodes/{episode_id}/assembly/music/generate")
+async def music_generate_ui(episode_id: int, request: Request, prompt: str = Form(""),
+                            instrumental: str = Form(""), db: AsyncSession = Depends(get_session),
+                            runner: jobs.JobRunner = Depends(jobs.get_runner)):
+    if len(prompt.strip()) < 3:
+        return _render(request, "_job.html", {"job": None,
+                                              "error": "Опишіть музику хоча б кількома словами"})
+    return await _job_or_error(request, assembly_api.generate_music(
+        episode_id, MusicGenerateIn(prompt=prompt.strip()[:500], instrumental=bool(instrumental)),
+        db, runner))
+
+
+@router.post("/episodes/{episode_id}/assembly/music/upload")
+async def music_upload_ui(episode_id: int, request: Request, file: UploadFile = File(...),
+                          db: AsyncSession = Depends(get_session)):
+    return await _refresh_or_error(request, assembly_api.upload_music(episode_id, file, db))
+
+
+@router.post("/episodes/{episode_id}/assembly/music")
+async def music_set_ui(episode_id: int, request: Request, asset_id: str = Form(""),
+                       volume: str = Form("0.25"), db: AsyncSession = Depends(get_session)):
+    if not asset_id:
+        return await _refresh_or_error(request, assembly_api.remove_music(episode_id, db))
+    vol = min(max(_num(volume, 0.25), 0.0), 1.5)
+    return await _refresh_or_error(request, assembly_api.set_music(
+        episode_id, MusicIn(asset_id=int(asset_id), volume=vol), db))
+
+
+@router.post("/episodes/{episode_id}/assembly/sfx/{shot_id}/generate")
+async def sfx_generate_ui(episode_id: int, shot_id: int, request: Request,
+                          prompt: str = Form(""), db: AsyncSession = Depends(get_session),
+                          runner: jobs.JobRunner = Depends(jobs.get_runner)):
+    return await _job_or_error(request, assembly_api.generate_sfx(
+        episode_id, shot_id, SfxGenerateIn(prompt=prompt.strip()[:500]), db, runner))
+
+
+@router.post("/episodes/{episode_id}/assembly/sfx/{shot_id}/upload")
+async def sfx_upload_ui(episode_id: int, shot_id: int, request: Request,
+                        file: UploadFile = File(...), db: AsyncSession = Depends(get_session)):
+    return await _refresh_or_error(request, assembly_api.upload_sfx(episode_id, shot_id, file,
+                                                                    db))
+
+
+@router.post("/episodes/{episode_id}/assembly/sfx/{shot_id}/remove")
+async def sfx_remove_ui(episode_id: int, shot_id: int, request: Request,
+                        db: AsyncSession = Depends(get_session)):
+    return await _refresh_or_error(request, assembly_api.remove_sfx(episode_id, shot_id, db))
+
+
+@router.post("/episodes/{episode_id}/assembly/post")
+async def post_ui(episode_id: int, request: Request, upscale: str = Form(""),
+                  interpolate: str = Form(""), deflicker: str = Form(""),
+                  db: AsyncSession = Depends(get_session),
+                  runner: jobs.JobRunner = Depends(jobs.get_runner)):
+    try:
+        data = PostIn(upscale=upscale or None, interpolate=interpolate or None,
+                      deflicker=bool(deflicker))
+    except ValueError:
+        return _render(request, "_job.html", {"job": None, "error": "Невідомий провайдер"})
+    return await _job_or_error(request, assembly_api.postprocess(episode_id, data, db, runner))
+
+
+@router.post("/episodes/{episode_id}/assembly/settings")
+async def render_settings_ui(episode_id: int, request: Request, grain: str = Form("4"),
+                             lut: str = Form(""), db: AsyncSession = Depends(get_session)):
+    g = int(min(max(_num(grain, 4) or 0, 0), 20))
+    return await _refresh_or_error(request, assembly_api.render_settings(
+        episode_id, RenderSettingsIn(grain=g, lut=bool(lut)), db))
+
+
+@router.post("/episodes/{episode_id}/assembly/render")
+async def final_render_ui(episode_id: int, request: Request,
+                          db: AsyncSession = Depends(get_session),
+                          runner: jobs.JobRunner = Depends(jobs.get_runner)):
+    return await _job_or_error(request, assembly_api.render_final(episode_id, db, runner))
+
+
+@router.post("/episodes/{episode_id}/assembly/export")
+async def export_ui(episode_id: int, request: Request, db: AsyncSession = Depends(get_session),
+                    runner: jobs.JobRunner = Depends(jobs.get_runner)):
+    return await _job_or_error(request, assembly_api.export(episode_id, db, runner))
+
+
+@router.post("/episodes/{episode_id}/assembly/approve")
+async def assembly_approve_ui(episode_id: int, request: Request,
+                              db: AsyncSession = Depends(get_session)):
+    return await _refresh_or_error(request, series_api.approve_stage(
+        episode_id, pl.Stage.ASSEMBLY, db))
+
+
+@router.post("/series/{series_id}/templates/{kind}")
+async def template_upload_ui(series_id: int, kind: str, request: Request,
+                             file: UploadFile = File(...), duration_s: str = Form(""),
+                             db: AsyncSession = Depends(get_session)):
+    return await _refresh_or_error(request, assembly_api.upload_template(
+        series_id, kind, file, _num(duration_s), db))
+
+
+@router.post("/series/{series_id}/templates/{kind}/delete")
+async def template_delete_ui(series_id: int, kind: str, request: Request,
+                             db: AsyncSession = Depends(get_session)):
+    return await _refresh_or_error(request, assembly_api.delete_template(series_id, kind, db))

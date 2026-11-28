@@ -94,6 +94,34 @@
     </form>
   </section>
 
+  <section class="card" id="templates">
+    <h3>🎞️ Шаблони серіалу <span class="meta">(FR-007-05: однакові в кожній серії)</span></h3>
+    {% set kinds = [('intro', 'Інтро', '.mp4,.mov,.webm', 'відео на початку'),
+                    ('outro', 'Аутро', '.mp4,.mov,.webm', 'відео в кінці'),
+                    ('endcard', 'Кінцева заставка', '.png,.jpg,.jpeg,.webp', 'зображення, N секунд'),
+                    ('lut', 'LUT кольорокорекції', '.cube', '3D LUT .cube; без нього — вбудований «Kazkar warm»')] %}
+    <div class="grid">
+      {% for kind, title, accept, hint in kinds %}
+      {% set t = templates.get(kind) %}
+      <div class="item">
+        <b>{{ title }}</b> <span class="meta">{{ hint }}</span>
+        {% if t %}
+          <p class="meta">✓ {{ t.filename }}{% if t.duration_s %} · {{ '%.1f'|format(t.duration_s) }} с{% endif %}{% if t.has_audio %} · зі звуком{% endif %}</p>
+          {% if kind in ('intro', 'outro') %}<video controls preload="none" src="/api/v1/series/{{ s.id }}/templates/{{ kind }}/file" style="width:100%; border-radius:6px"></video>
+          {% elif kind == 'endcard' %}<img src="/api/v1/series/{{ s.id }}/templates/{{ kind }}/file" alt="" style="width:100%; border-radius:6px">{% endif %}
+        {% else %}<p class="meta">не задано</p>{% endif %}
+        <form hx-post="/series/{{ s.id }}/templates/{{ kind }}" hx-encoding="multipart/form-data" hx-target="#tpl-{{ kind }}" style="align-items:center">
+          <input type="file" name="file" accept="{{ accept }}" required>
+          {% if kind == 'endcard' %}<label class="meta">секунд <input name="duration_s" value="{{ t.duration_s if t else 5 }}" style="width:50px"></label>{% endif %}
+          <button class="ghost">{{ 'Замінити' if t else 'Завантажити' }}</button>
+          {% if t %}<button class="danger" type="button" hx-post="/series/{{ s.id }}/templates/{{ kind }}/delete" hx-target="#tpl-{{ kind }}">Прибрати</button>{% endif %}
+        </form>
+        <div id="tpl-{{ kind }}"></div>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
   <section class="card">
     <h3>🎬 Серії</h3>
     {% for ep in s.episodes %}

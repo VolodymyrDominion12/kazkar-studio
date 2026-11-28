@@ -36,7 +36,7 @@
 | robinhad/ukrainian-tts, Piper | Локальний UA TTS | ⚠️ GPL v3 — перевірити |
 | XTTS-v2, F5-TTS, Fish S2 Pro | — | ❌ |
 | ACE-Step 1.5 | Музика (MIT), fal ≈ $1 за 83 хв | ✅ |
-| MMAudio | Фолі з відео | ⚠️ перевірити ліцензію ваг |
+| MMAudio | Фолі з відео (fal `mmaudio-v2`) | ❌ ваги CC BY-NC 4.0 (картка на Hugging Face, перевірено 11.2026) — у Kazkar блокує публікацію; для комерції — власні SFX |
 | Suno v6 Pro | Пісні, 20 завантажень/міс | ✅ Pro · ❌ Free |
 | Udio | — | ❌ (завантаження вимкнено) |
 
