@@ -61,7 +61,7 @@ def billed_duration(model: VideoModel, duration_s: float) -> float:
     """Модель приймає цілі секунди в межах [мін, макс]; Wan — кадри @16 fps."""
     if model.frames_mode:
         frames = min(max(round(duration_s * WAN_FPS) + 1, WAN_MIN_FRAMES), WAN_MAX_FRAMES)
-        return round(frames / WAN_FPS, 3)
+        return frames / WAN_FPS
     return float(min(max(math.ceil(duration_s - 1e-6), model.min_s), model.max_s))
 
 

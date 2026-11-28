@@ -9,6 +9,9 @@
     {% if job.status in ('queued', 'running') %}⏳{% elif job.status == 'done' %}✅{% elif job.status == 'needs_confirmation' %}✋{% elif job.status == 'cancelled' %}⏹️{% else %}⚠️{% endif %}
     {{ job_kinds.get(job.kind, job.kind) }}: {{ job_status.get(job.status, job.status) }}
     {% if job.status == 'failed' %}<span class="err">— {{ job.error }}</span>{% endif %}
+    {% if job.result and job.result.takes is defined %}
+      <span class="meta">· дублів {{ job.result.done or 0 }}/{{ job.result.takes }}{% if job.result.failed %}, помилок {{ job.result.failed }}{% endif %} · витрачено ${{ '%.2f'|format(job.result.spent_usd or 0) }}</span>
+    {% endif %}
     {% if job.status == 'needs_confirmation' %}
       <div class="confirm">
         <span>💸 Прогноз ${{ '%.2f'|format(job.result.estimate_usd) }}. {{ job.result.reason }}</span>

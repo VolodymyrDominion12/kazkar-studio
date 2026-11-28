@@ -12,6 +12,7 @@ from sqlalchemy.orm import selectinload
 from app import jobs
 from app.api import assets as assets_api
 from app.api import bible as bible_api
+from app.api import generation as generation_api
 from app.api import ledger as ledger_api
 from app.api import script as script_api
 from app.api import series as series_api
@@ -25,11 +26,13 @@ from app.schemas import (
     CharacterPatch,
     EditIn,
     FramesIn,
+    GenerateIn,
     IdeaIn,
     LimitsIn,
     PortraitIn,
     ProviderAccountPatch,
     SynthesizeIn,
+    TestRunIn,
     TurnaroundIn,
     VoiceCastIn,
 )
@@ -55,7 +58,7 @@ JOB_KIND_UA = {"script.generate": "Генерація сценарію", "shotli
                "voice.process_upload": "Обробка запису", "assets.portrait": "Портрет героя",
                "assets.turnaround": "Розгортка ракурсів", "assets.location": "Кадри локації",
                "storyboard.frames": "Кадри сторіборду", "storyboard.edit": "Правка кадру",
-               "animatic.render": "Збірка аніматика"}
+               "animatic.render": "Збірка аніматика", "generation.shots": "Генерація руху"}
 BRANCH_UA = {"A": "A · діалог", "B": "B · рух", "C": "C · спокійний план"}
 
 STATUS_TITLES_UA = {
@@ -565,3 +568,59 @@ async def episode_ledger_page(episode_id: int, request: Request,
         "ep": ep, "b": await ledger_api.episode_budget(episode_id, db),
         "lic": await ledger_api.license_check(episode_id, db),
     })
+
+
+# --- Spec 006: генерація руху --------------------------------------------------------------
+
+@router.get("/episodes/{episode_id}/generation")
+async def generation_page(episode_id: int, request: Request,
+                          db: AsyncSession = Depends(get_session)):
+    ep = await _episode_or_404(db, episode_id)
+    shots = await script_service.episode_shots(db, episode_id)
+    takes = await generation_api.list_takes(episode_id, db)
+    by_shot: dict[int, list] = {}
+    for t in takes:
+        by_shot.setdefault(t.shot_id, []).append(t)
+    statuses = await load_statuses(db, episode_id)
+    models = generation_api.video_models()
+    return _render(request, "generation.html", {
+        "ep": ep, "shots": shots, "by_shot": by_shot, "models": models,
+        "can_generate": pl.can_start(pl.Stage.GENERATION, statuses),
+        "generation_status": statuses[pl.Stage.GENERATION],
+        "forecast": await generation_api.forecast(episode_id, None, 1, db),
+        "spent": round(sum(t.cost_usd for t in takes), 2),
+        "selected": sum(t.status == "selected" for t in takes),
+        "active": [t for t in takes if t.status in ("queued", "running")],
+    })
+
+
+def _models_from_form(models: list[str]) -> list[str] | None:
+    keys = [m for m in models if m]
+    return keys[:3] or None
+
+
+@router.post("/episodes/{episode_id}/generation/test")
+async def generation_test_ui(episode_id: int, request: Request,
+                             models: list[str] = Form(default=[]),
+                             db: AsyncSession = Depends(get_session),
+                             runner: jobs.JobRunner = Depends(jobs.get_runner)):
+    keys = _models_from_form(models)
+    if not keys:
+        return _render(request, "_job.html", {"job": None, "error": "Оберіть 1–3 моделі"})
+    return await _job_or_error(request, generation_api.test_three_shots(
+        episode_id, TestRunIn(models=keys), db, runner))
+
+
+@router.post("/episodes/{episode_id}/generation/run")
+async def generation_run_ui(episode_id: int, request: Request, model: str = Form(""),
+                            takes: int = Form(1), chain: str = Form(""),
+                            native_audio: str = Form(""), seed: str = Form(""),
+                            shot_id: int | None = Form(None),
+                            db: AsyncSession = Depends(get_session),
+                            runner: jobs.JobRunner = Depends(jobs.get_runner)):
+    data = GenerateIn(shot_ids=[shot_id] if shot_id else None,
+                      models=[model] if model else None, takes=max(1, min(takes, 4)),
+                      chain=bool(chain), native_audio=bool(native_audio),
+                      seed=int(seed) if seed.strip().lstrip("-").isdigit() else None)
+    return await _job_or_error(request, generation_api.run_generation(episode_id, data, db,
+                                                                      runner))

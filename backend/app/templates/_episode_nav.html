@@ -8,6 +8,7 @@
   <a href="/episodes/{{ ep.id }}/shots" {% if tab == 'shots' %}class="on"{% endif %}>🎬 Таблиця шотів</a>
   <a href="/episodes/{{ ep.id }}/voice" {% if tab == 'voice' %}class="on"{% endif %}>🎙️ Озвучка</a>
   <a href="/episodes/{{ ep.id }}/storyboard" {% if tab == 'storyboard' %}class="on"{% endif %}>🖼️ Сторіборд і аніматик</a>
+  <a href="/episodes/{{ ep.id }}/generation" {% if tab == 'generation' %}class="on"{% endif %}>🎥 Генерація руху</a>
   <a href="/episodes/{{ ep.id }}/ledger" {% if tab == 'ledger' %}class="on"{% endif %}>💰 Бюджет і ліцензії</a>
 </nav>
 <h2>Серія {{ ep.number }}: {{ ep.title }}</h2>

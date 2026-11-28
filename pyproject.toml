@@ -34,7 +34,7 @@ dev = [
 packages = []
 
 [tool.pytest.ini_options]
-pythonpath = ["backend"]
+pythonpath = ["backend", "tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
@@ -48,4 +48,4 @@ known-first-party = ["app"]
 
 [tool.ruff.lint.flake8-bugbear]
 # FastAPI: `Depends(...)` у значеннях за замовчуванням — штатний патерн
-extend-immutable-calls = ["fastapi.Depends", "fastapi.File", "fastapi.Form"]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.File", "fastapi.Form", "fastapi.Query"]

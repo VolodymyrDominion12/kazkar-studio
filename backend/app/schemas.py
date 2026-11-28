@@ -408,3 +408,50 @@ class LicenseCheckOut(BaseModel):
     errors: int
     warnings: int
     issues: list[LicenseIssueOut]
+
+
+# --- Spec 006: генерація руху -----------------------------------------------------------
+
+class GenerateIn(BaseModel):
+    shot_ids: list[int] | None = None
+    models: list[str] | None = Field(default=None, max_length=3)
+    takes: int = Field(default=1, ge=1, le=4)
+    chain: bool = False  # FR-006-03
+    native_audio: bool = False  # FR-006-02
+    seed: int | None = None
+
+
+class TestRunIn(BaseModel):
+    models: list[str] = Field(min_length=1, max_length=3)
+
+
+class TakeOut(BaseModel):
+    id: int
+    shot_id: int
+    shot_code: str
+    branch: str
+    provider: str
+    model: str
+    status: str
+    duration_s: float
+    cost_usd: float
+    seed: int | None
+    test_run: bool
+    error: str
+    params: dict
+
+
+class VideoModelOut(BaseModel):
+    key: str
+    title: str
+    usd_per_s: float
+    license: str
+    commercial_ok: bool
+
+
+class ForecastOut(BaseModel):
+    estimate_usd: float
+    take_multiplier: float
+    expected_usd: float
+    shots: int
+    stability: dict[str, list[str]]

@@ -137,6 +137,10 @@ async def estimate_job(db: AsyncSession, kind: str, episode_id: int | None,
             cost = n * p.get("variants", 3) * _image_price(True)
         case "storyboard.edit":
             cost = _image_price(True)
+        case "generation.shots":  # FR-006-04
+            from app.generation.service import estimate as generation_estimate
+
+            cost = await generation_estimate(db, episode_id, p)
         case _:
             cost = 0.0  # рендери FFmpeg, обробка власних файлів
     return round(cost, 4)

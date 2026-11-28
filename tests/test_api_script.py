@@ -213,3 +213,18 @@ async def test_delete_series_with_costs(client, ready_episode, series):  # FK SE
     ep = ready_episode["id"]
     await client.post(f"/api/v1/episodes/{ep}/script/generate", json={"idea": "Ідея серії"})
     assert (await client.delete(f"/api/v1/series/{series['id']}")).status_code == 204
+
+
+async def test_job_deleted_while_running_is_ignored(client, ready_episode, series, monkeypatch):
+    """Серію видалили посеред задачі: воркер не падає, а тихо завершується."""
+    from app import jobs
+    from app.main import app
+
+    async def deleting_handler(db, job):
+        await client.delete(f"/api/v1/series/{series['id']}")
+        raise RuntimeError("дані зникли")
+    monkeypatch.setitem(jobs.HANDLERS, "test.delete", deleting_handler)
+    async with app.state.test_sessions() as db:
+        job = await jobs.create_job(db, "test.delete", ready_episode["id"], {})
+    await jobs.execute(job.id, app.state.test_sessions)  # не кидає виняток
+    assert (await client.get(f"/api/v1/jobs/{job.id}")).status_code == 404

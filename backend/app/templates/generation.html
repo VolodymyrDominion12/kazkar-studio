@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}Генерація руху — серія {{ ep.number }}{% endblock %}
+{% block content %}
+  {% set tab = 'generation' %}
+  {% include "_episode_nav.html" %}
+
+  {% if not can_generate %}
+  <section class="card">
+    <p>🔒 Платна генерація руху відкривається лише після затвердження аніматика (Конституція, ст. 5).
+      Зберіть і затвердіть його на вкладці <a href="/episodes/{{ ep.id }}/storyboard">«Сторіборд і аніматик»</a>.</p>
+  </section>
+  {% else %}
+
+  <section class="card">
+    <h3>🎥 Генерація руху <span class="st {{ generation_status }}">{{ status_titles[generation_status] }}</span></h3>
+    <div class="totals">
+      <div><b>${{ '%.2f'|format(forecast.estimate_usd) }}</b><span class="meta">прогноз одного проходу (A/B; C — $0)</span></div>
+      <div><b>≈ ${{ '%.2f'|format(forecast.expected_usd) }}</b><span class="meta">з урахуванням дублів × {{ forecast.take_multiplier }}</span></div>
+      <div><b>${{ '%.2f'|format(spent) }}</b><span class="meta">уже витрачено на дублі</span></div>
+      <div><b>{{ selected }} / {{ shots|length }}</b><span class="meta">шотів з обраним дублем</span></div>
+    </div>
+    {% if forecast.stability %}
+      <ul class="warnings">
+        {% for code, ws in forecast.stability.items() %}{% for w in ws %}<li>⚠️ <code>{{ code }}</code>: {{ w }}</li>{% endfor %}{% endfor %}
+      </ul>
+      <p class="meta">Формула стабільності: 1 суб'єкт + 1 дія + 1 рух камери (FR-006-07). Виправте дію в <a href="/episodes/{{ ep.id }}/shots">таблиці шотів</a> або генеруйте як є.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h3>🧪 Тест трьох шотів</h3>
+    <p class="meta">Крупний план, загальний план і динамічний шот — на 1–3 моделях, щоб порівняти поруч з ціною до запуску всієї серії.</p>
+    <form hx-post="/episodes/{{ ep.id }}/generation/test" hx-target="#gen-job" hx-disabled-elt="find button">
+      {% for m in models %}
+        <label class="model"><input type="checkbox" name="models" value="{{ m.key }}" {% if loop.index <= 2 %}checked{% endif %}>
+          {{ m.title }} <span class="meta">${{ m.usd_per_s }}/с · {{ m.license }}</span></label>
+      {% endfor %}
+      <button>Запустити тест</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h3>▶️ Уся серія</h3>
+    <form hx-post="/episodes/{{ ep.id }}/generation/run" hx-target="#gen-job" hx-disabled-elt="find button" style="align-items:center">
+      <select name="model">{% for m in models %}<option value="{{ m.key }}">{{ m.title }} — ${{ m.usd_per_s }}/с</option>{% endfor %}</select>
+      <label class="meta">дублів на шот <input type="number" name="takes" value="1" min="1" max="4" style="width:60px"></label>
+      <label class="meta"><input type="checkbox" name="chain" value="1"> ланцюжок кадрів (FR-006-03)</label>
+      <label class="meta" title="Дорожче; звук ми робимо окремо (FR-006-02)"><input type="checkbox" name="native_audio" value="1"> нативний звук моделі</label>
+      <button>Генерувати шоти без обраного дубля</button>
+    </form>
+    <p class="meta">Гілка A — ліпсінк з озвучкою шоту; B — рух з кадру; C — готовий план з аніматика ($0). Якщо прогноз перевищить ліміт, задача попросить підтвердження.</p>
+    <div id="gen-job">
+      {% for t in active[:1] %}<p class="meta">⏳ У черзі/в роботі {{ active|length }} дублів — оновіть сторінку, щоб побачити прогрес.</p>{% endfor %}
+    </div>
+  </section>
+
+  {% for s in shots %}
+  {% set takes = by_shot.get(s.id, []) %}
+  <section class="card">
+    <h3><code>{{ s.code }}</code> <span class="meta">· {{ branches[s.branch] }} · {{ s.duration_s }} с · {{ s.camera }}</span></h3>
+    <p style="margin:0 0 8px">{{ s.action }}</p>
+    <div class="takes-grid">
+      {% for t in takes %}
+      <figure class="take {{ t.status }}">
+        {% if t.status in ('done', 'selected', 'rejected') %}
+          <video controls preload="none" src="/api/v1/takes/{{ t.id }}/file"></video>
+        {% else %}
+          <div class="placeholder">{{ job_status.get(t.status, t.status) }}</div>
+        {% endif %}
+        <figcaption>
+          <b>#{{ t.id }}</b> {{ t.model or t.provider }}{% if t.test_run %} · тест{% endif %}
+          <span class="meta">{{ '%.1f'|format(t.duration_s) }} с · ${{ '%.2f'|format(t.cost_usd) }}{% if t.seed is not none %} · seed {{ t.seed }}{% endif %}</span>
+          {% if t.params.start %}<span class="meta">старт: {{ t.params.start }}</span>{% endif %}
+          {% if t.params.note %}<span class="meta">⚠️ {{ t.params.note }}</span>{% endif %}
+          {% if t.status == 'failed' %}<span class="err">{{ t.error }}</span>{% endif %}
+          <div class="ref-actions">
+            {% if t.status == 'selected' %}<b>✓ обрано</b>
+            {% elif t.status in ('done', 'rejected') %}
+              <button class="ghost" hx-post="/api/v1/takes/{{ t.id }}/select" hx-on::after-request="location.reload()">Обрати</button>
+            {% endif %}
+            {% if t.status in ('done', 'selected') %}
+              <button class="danger" hx-post="/api/v1/takes/{{ t.id }}/reject" hx-on::after-request="location.reload()">Брак</button>
+            {% endif %}
+          </div>
+        </figcaption>
+      </figure>
+      {% else %}<p class="meta">Дублів ще немає.</p>{% endfor %}
+    </div>
+    {% if s.branch != 'C' %}
+    <form hx-post="/episodes/{{ ep.id }}/generation/run" hx-target="#job-{{ s.id }}" hx-disabled-elt="find button" style="align-items:center">
+      <input type="hidden" name="shot_id" value="{{ s.id }}">
+      {% if s.branch == 'B' %}<select name="model">{% for m in models %}<option value="{{ m.key }}">{{ m.title }}</option>{% endfor %}</select>{% endif %}
+      <input name="seed" placeholder="seed (необов'язково)" style="width:150px">
+      <button class="ghost">🔁 Ще дубль</button>
+    </form>
+    <div id="job-{{ s.id }}"></div>
+    {% endif %}
+  </section>
+  {% endfor %}
+  {% endif %}
+  <style>
+    label.model { display:flex; gap:6px; align-items:center; padding:4px 8px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+    .takes-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:10px; margin-bottom:10px; }
+    .take { margin:0; border:2px solid var(--line); border-radius:10px; overflow:hidden; background:#fff; }
+    .take.selected { border-color:var(--ok); } .take.rejected { opacity:.55; } .take.failed { border-color:var(--err); }
+    .take video, .take .placeholder { width:100%; aspect-ratio:{{ '9/16' if ep.aspect == '9:16' else '16/9' }}; display:block; background:#111; }
+    .take .placeholder { display:flex; align-items:center; justify-content:center; color:#ddd; }
+    .take figcaption { padding:6px 8px; font-size:13px; display:flex; flex-direction:column; gap:3px; }
+    .ref-actions { display:flex; gap:4px; flex-wrap:wrap; }
+    .ref-actions button { font-size:12px; padding:3px 7px; }
+  </style>
+{% endblock %}

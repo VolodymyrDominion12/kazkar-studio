@@ -21,6 +21,7 @@ from app.models import (
     ProviderAccount,
     Render,
     Shot,
+    Take,
 )
 
 PLACEHOLDER_PROVIDERS = {"fake"}
@@ -49,6 +50,9 @@ async def roots(db: AsyncSession, episode_id: int) -> set[int]:
             ids.add(r.asset_id)
             ids.update(v for v in (r.settings.get("segments") or {}).values())
             break
+    ids.update(x for x in (await db.scalars(  # spec 006: обрані дублі руху
+        select(Take.asset_id).join(Shot, Take.shot_id == Shot.id)
+        .where(Shot.episode_id == episode_id, Take.status == "selected"))).all() if x)
     ids.update((await db.scalars(select(Frame.asset_id).join(Shot, Frame.shot_id == Shot.id)
                                  .where(Shot.episode_id == episode_id,
                                         Frame.selected.is_(True)))).all())

@@ -311,3 +311,26 @@ async def test_episode_ledger_page(client, episode):
     page = (await client.get(f"/episodes/{episode['id']}/ledger")).text
     assert "Ліцензійна перевірка" in page and "provenance.csv" in page
     assert "Бюджет і ліцензії" in page
+
+
+# --- Spec 006: генерація руху ----------------------------------------------------------------
+
+async def test_generation_page_flow(client, series):
+    from test_api_generation import build
+
+    data = await build(client, series, animatic_approved=False)
+    ep = data["ep"]
+    page = (await client.get(f"/episodes/{ep}/generation")).text
+    assert "відкривається лише після затвердження аніматика" in page
+    await _approve(client, ep, "animatic")
+
+    page = (await client.get(f"/episodes/{ep}/generation")).text
+    assert "Тест трьох шотів" in page and "прогноз одного проходу" in page
+    assert "Оберіть 1–3 моделі" in (await client.post(f"/episodes/{ep}/generation/test")).text
+    r = await client.post(f"/episodes/{ep}/generation/test", data={"models": ["fake"]})
+    assert "Генерація руху" in r.text and "готово" in r.text and "дублів 3/3" in r.text
+
+    r = await client.post(f"/episodes/{ep}/generation/run", data={"takes": "1", "seed": "5"})
+    assert "готово" in r.text and "витрачено $" in r.text
+    page = (await client.get(f"/episodes/{ep}/generation")).text
+    assert page.count("/api/v1/takes/") >= 6 and "✓ обрано" in page and "🔁 Ще дубль" in page

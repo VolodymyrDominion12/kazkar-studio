@@ -28,6 +28,7 @@ def handler(kind: str):
 
 def _load_handlers() -> None:
     from app.assets import service as assets_service  # noqa: F401  (spec 004)
+    from app.generation import service as generation_service  # noqa: F401  (spec 006)
     from app.script import service  # noqa: F401  (реєструє обробники spec 002)
     from app.storyboard import service as storyboard_service  # noqa: F401  (spec 005)
     from app.voice import service as voice_service  # noqa: F401  (spec 003)
@@ -55,14 +56,18 @@ async def execute(job_id: int, sessions: async_sessionmaker) -> None:
         if job is None or job.status not in ("queued", "running"):
             return
         job.status, job.progress = "running", 0.1
+        kind = job.kind  # після rollback атрибути застаріють — читаємо заздалегідь
         await db.commit()
         try:
-            fn = HANDLERS[job.kind]
+            fn = HANDLERS[kind]
             result = await fn(db, job)
         except Exception as e:  # будь-яка помилка → failed з текстом для UI
-            log.exception("Job %s (%s) failed", job_id, job.kind)
+            log.exception("Job %s (%s) failed", job_id, kind)
             await db.rollback()
-            job = await db.get(Job, job_id)
+            job = await db.get(Job, job_id, populate_existing=True)  # перечитати з БД
+            if job is None:  # серію (і задачу каскадно) видалили під час виконання
+                log.warning("Job %s зник під час виконання — серію видалено?", job_id)
+                return
             job.status, job.error = "failed", str(e)[:2000] or e.__class__.__name__
             await db.commit()
             return
