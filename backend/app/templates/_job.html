@@ -6,8 +6,15 @@
        {% if job.status in ('queued', 'running') %}
        hx-get="/jobs/{{ job.id }}/fragment" hx-trigger="every 1s" hx-swap="outerHTML"
        {% endif %}>
-    {% if job.status in ('queued', 'running') %}⏳{% elif job.status == 'done' %}✅{% else %}⚠️{% endif %}
+    {% if job.status in ('queued', 'running') %}⏳{% elif job.status == 'done' %}✅{% elif job.status == 'needs_confirmation' %}✋{% elif job.status == 'cancelled' %}⏹️{% else %}⚠️{% endif %}
     {{ job_kinds.get(job.kind, job.kind) }}: {{ job_status.get(job.status, job.status) }}
     {% if job.status == 'failed' %}<span class="err">— {{ job.error }}</span>{% endif %}
+    {% if job.status == 'needs_confirmation' %}
+      <div class="confirm">
+        <span>💸 Прогноз ${{ '%.2f'|format(job.result.estimate_usd) }}. {{ job.result.reason }}</span>
+        <button hx-post="/jobs/{{ job.id }}/confirm" hx-target="closest .job" hx-swap="outerHTML">Підтвердити витрату</button>
+        <button class="ghost" hx-post="/jobs/{{ job.id }}/cancel" hx-target="closest .job" hx-swap="outerHTML">Скасувати</button>
+      </div>
+    {% endif %}
   </div>
 {% endif %}

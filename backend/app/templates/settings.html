@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Налаштування — Казкар Студія{% endblock %}
+{% block content %}
+  <div class="crumbs"><a href="/">Проєкти</a> / Налаштування</div>
+  <h2>⚙️ Налаштування</h2>
+
+  <section class="card">
+    <h3>Підключені провайдери</h3>
+    {% for kind, title in [('llm', 'Сценарій (LLM)'), ('tts', 'Голос'), ('image', 'Зображення'), ('video', 'Відео')] %}
+      <p><b>{{ title }}:</b> {{ available[kind]|join(', ') }}
+        {% if available[kind] == ['fake'] %}<span class="meta">— лише тестовий; додайте ключ у <code>.env</code></span>{% endif %}</p>
+    {% endfor %}
+    {% include "_image_models.html" %}
+    <p class="meta">API-ключі зберігаються лише в <code>.env</code> (Конституція, ст. 8) і тут не показуються.</p>
+  </section>
+
+  <section class="card">
+    <h3>Тарифи й ліцензії (FR-010-06)</h3>
+    <p class="meta">Початкові дані — з <code>docs/PROVIDERS.md</code>. Після оплати тарифу оновіть його тут: ліцензійна перевірка серії враховує ці позначки.</p>
+    <div class="table-wrap">
+    <table class="plain">
+      <tr><th>Сервіс</th><th>Тип</th><th>Тариф</th><th>Комерційно</th><th>Території-заборони</th><th>Примітки</th><th></th></tr>
+      {% for a in accounts %}
+      <tr>
+        <td><b>{{ a.title }}</b><br><code class="meta">{{ a.provider }}</code></td>
+        <td class="meta">{{ a.kind }}</td>
+        <td><input form="acc-{{ a.id }}" name="plan" value="{{ a.plan }}" style="width:110px"></td>
+        <td><input form="acc-{{ a.id }}" type="checkbox" name="commercial_ok" value="1" {% if a.commercial_ok %}checked{% endif %}></td>
+        <td><input form="acc-{{ a.id }}" name="territory_restrictions" value="{{ a.territory_restrictions|join(', ') }}" placeholder="EU, US" style="width:110px"></td>
+        <td><input form="acc-{{ a.id }}" name="notes" value="{{ a.notes }}" style="width:100%; min-width:200px"></td>
+        <td><form id="acc-{{ a.id }}" hx-post="/provider-accounts/{{ a.id }}" hx-swap="none" style="margin:0"><button class="ghost">Зберегти</button></form></td>
+      </tr>
+      {% endfor %}
+    </table>
+    </div>
+  </section>
+  <style>
+    table.plain { border-collapse:collapse; width:100%; font-size:14px; }
+    table.plain th { text-align:left; color:var(--muted); font-weight:500; border-bottom:1px solid var(--line); padding:6px; }
+    table.plain td { border-bottom:1px solid var(--line); padding:6px; vertical-align:middle; }
+  </style>
+{% endblock %}

@@ -256,3 +256,58 @@ async def test_storyboard_page_full_flow(client, series):
     r = await client.post(f"/episodes/{ep}/animatic/approve")
     assert r.headers["HX-Refresh"] == "true"
     assert "Генерація руху» відкрито" in (await client.get(f"/episodes/{ep}/storyboard")).text
+
+
+# --- Spec 010: бюджет, налаштування, ліцензії ----------------------------------------------
+
+async def test_budget_page_and_limits(client, episode):
+    page = (await client.get("/budget")).text
+    assert "Бюджет за" in page and "вартість готової хвилини" in page
+    assert 'href="/budget"' in page and 'href="/settings"' in page
+    r = await client.post("/budget/limits",
+                          data={"monthly_limit_usd": "55,5", "episode_limit_usd": "12"})
+    assert r.headers["HX-Refresh"] == "true"
+    s = (await client.get("/api/v1/budget")).json()
+    assert (s["monthly_limit_usd"], s["episode_limit_usd"]) == (55.5, 12.0)
+    assert (await client.post("/budget/limits", data={"monthly_limit_usd": "x",
+                                                      "episode_limit_usd": "1"})).status_code == 422
+    assert (await client.get("/budget", params={"month": "2020-01"})).status_code == 200
+
+
+async def test_needs_confirmation_in_ui(client, series, monkeypatch):
+    from app import budget
+
+    async def pricey(*a, **k):
+        return 100.0
+    monkeypatch.setattr(budget, "estimate_job", pricey)
+    c = (await client.post(f"/api/v1/series/{series['id']}/characters",
+                           json={"name": "Їжачок"})).json()
+    r = await client.post(f"/characters/{c['id']}/portrait", data={"variants": "1"})
+    assert "потрібне підтвердження витрат" in r.text and "Прогноз $100.00" in r.text
+    assert "Підтвердити витрату" in (await client.get("/budget")).text
+    job = (await client.get("/api/v1/jobs", params={"status": "needs_confirmation"})).json()[0]
+    r = await client.post(f"/jobs/{job['id']}/confirm")
+    assert "готово" in r.text
+    r = await client.post(f"/jobs/{job['id']}/cancel")
+    assert "не очікує підтвердження" in r.text
+
+
+async def test_settings_page_and_account_edit(client):
+    page = (await client.get("/settings")).text
+    assert "ElevenLabs" in page and "MiniMax H3" in page and "лише тестовий" in page
+    acc = next(a for a in (await client.get("/api/v1/provider-accounts")).json()
+               if a["provider"] == "elevenlabs")
+    r = await client.post(f"/provider-accounts/{acc['id']}",
+                          data={"plan": "starter", "commercial_ok": "1",
+                                "territory_restrictions": "eu; us", "notes": "оплачено"})
+    assert r.headers["HX-Refresh"] == "true"
+    acc = next(a for a in (await client.get("/api/v1/provider-accounts")).json()
+               if a["provider"] == "elevenlabs")
+    assert acc["plan"] == "starter" and acc["commercial_ok"]
+    assert acc["territory_restrictions"] == ["EU", "US"]
+
+
+async def test_episode_ledger_page(client, episode):
+    page = (await client.get(f"/episodes/{episode['id']}/ledger")).text
+    assert "Ліцензійна перевірка" in page and "provenance.csv" in page
+    assert "Бюджет і ліцензії" in page

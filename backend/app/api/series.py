@@ -121,13 +121,20 @@ async def touch_stage(db: AsyncSession, episode_id: int, stage: pl.Stage) -> Non
 
 
 async def check_stage_artifacts(db: AsyncSession, episode_id: int, stage: pl.Stage) -> None:
-    """Конституція ст. 5 / FR-005-04: аніматик затверджується лише зібраним і свіжим."""
+    """Шлюзи-артефакти: свіжий аніматик (ст. 5, FR-005-04), чисті ліцензії (ст. 6, FR-010-07)."""
     if stage == pl.Stage.ANIMATIC:
         from app.storyboard.service import animatic_problem
 
         problem = await animatic_problem(db, episode_id)
         if problem:
             raise pl.GateError(problem)
+    if stage == pl.Stage.PUBLISH:  # Конституція ст. 6
+        from app.licensing import blocking, license_check
+
+        errors = blocking(await license_check(db, episode_id))
+        if errors:
+            raise pl.GateError(f"Ліцензійна перевірка: {len(errors)} проблемних асетів — "
+                               "див. «Бюджет і ліцензії» серії")
 
 
 def stages_out(statuses: dict) -> list[StageOut]:

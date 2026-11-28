@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api import assets, bible, script, series, storyboard, ui, voice
+from app.api import assets, bible, ledger, script, series, storyboard, ui, voice
 from app.storage import ensure_bucket_on_startup
 
 
@@ -26,6 +26,7 @@ app.include_router(script.router)
 app.include_router(voice.router)
 app.include_router(assets.router)
 app.include_router(storyboard.router)
+app.include_router(ledger.router)
 app.include_router(ui.router)
 
 

@@ -46,9 +46,18 @@ async def require_stage(db: AsyncSession, episode_id: int, stage: pl.Stage) -> N
         raise HTTPException(409, "Спершу затвердіть: " + ", ".join(missing))
 
 
-async def start_job(db: AsyncSession, runner: jobs.JobRunner, kind: str, episode_id: int,
-                    payload: dict) -> Job:
-    job = await jobs.create_job(db, kind, episode_id, payload)
+async def start_job(db: AsyncSession, runner: jobs.JobRunner, kind: str,
+                    episode_id: int | None, payload: dict) -> Job:
+    """Створити задачу; якщо прогноз перевищує ліміт — `needs_confirmation` (FR-010-04)."""
+    from app import budget
+
+    estimate, reason = await budget.check(db, kind, episode_id, payload)
+    job = await jobs.create_job(db, kind, episode_id, {**payload, "estimate_usd": estimate})
+    if reason:
+        job.status = "needs_confirmation"
+        job.result = {"estimate_usd": estimate, "reason": reason}
+        await db.commit()
+        return job
     await runner.submit(job.id)
     await db.refresh(job)
     return job

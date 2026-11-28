@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Бюджет і ліцензії — серія {{ ep.number }}{% endblock %}
+{% block content %}
+  {% set tab = 'ledger' %}
+  {% include "_episode_nav.html" %}
+
+  <section class="card">
+    <h3>💰 Витрати серії</h3>
+    <div class="totals">
+      <div><b class="{{ 'err' if b.remaining_usd < 0 }}">${{ '%.2f'|format(b.spent_usd) }}</b><span class="meta">з ліміту ${{ '%.2f'|format(b.limit_usd) }}</span></div>
+      <div><b>{{ b.duration_s }} с</b><span class="meta">хронометраж</span></div>
+      <div><b>{{ ('$%.2f'|format(b.cost_per_minute_usd)) if b.cost_per_minute_usd is not none else '—' }}</b><span class="meta">вартість готової хвилини</span></div>
+    </div>
+    <p style="margin-top:12px"><a href="/api/v1/episodes/{{ ep.id }}/provenance.csv">⬇️ Журнал походження (CSV)</a>
+      <span class="meta">— промпти, моделі, seed, тарифи, ліцензії й ціна кожного файла серії</span></p>
+  </section>
+
+  <section class="card">
+    <h3>⚖️ Ліцензійна перевірка
+      {% if lic.ok %}<span class="st approved">чисто</span>{% else %}<span class="st review">{{ lic.errors }} проблем</span>{% endif %}
+    </h3>
+    {% if lic.ok and not lic.issues %}
+      <p>✅ Усі асети серії комерційно чисті — етап «Публікація» можна затверджувати.</p>
+    {% else %}
+      {% if not lic.ok %}<p class="err">Публікацію заблоковано, доки є помилки (Конституція, ст. 6).</p>{% endif %}
+      <div class="table-wrap">
+      <table class="plain">
+        <tr><th></th><th>Асет</th><th>Шот</th><th>Провайдер · модель</th><th>Ліцензія</th><th>Причина</th></tr>
+        {% for i in lic.issues %}
+        <tr>
+          <td>{{ '⛔' if i.severity == 'error' else '⚠️' }}</td>
+          <td>#{{ i.asset_id }} <span class="meta">{{ i.kind }}</span></td>
+          <td><code>{{ i.shot_code or '—' }}</code></td>
+          <td>{{ i.provider }}{% if i.model %} · <span class="meta">{{ i.model }}</span>{% endif %}</td>
+          <td class="meta">{{ i.license }}</td>
+          <td>{{ i.reason }}</td>
+        </tr>
+        {% endfor %}
+      </table>
+      </div>
+      <p class="meta">Перевіряються останній рендер, обрані кадри й дублі та все, з чого їх зроблено (зокрема референси героїв). Тарифи сервісів — у <a href="/settings">Налаштуваннях</a>.</p>
+    {% endif %}
+  </section>
+  <style>
+    table.plain { border-collapse:collapse; width:100%; font-size:14px; }
+    table.plain th { text-align:left; color:var(--muted); font-weight:500; border-bottom:1px solid var(--line); padding:6px; }
+    table.plain td { border-bottom:1px solid var(--line); padding:6px; }
+  </style>
+{% endblock %}

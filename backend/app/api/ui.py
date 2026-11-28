@@ -12,6 +12,7 @@ from sqlalchemy.orm import selectinload
 from app import jobs
 from app.api import assets as assets_api
 from app.api import bible as bible_api
+from app.api import ledger as ledger_api
 from app.api import script as script_api
 from app.api import series as series_api
 from app.api import storyboard as storyboard_api
@@ -25,7 +26,9 @@ from app.schemas import (
     EditIn,
     FramesIn,
     IdeaIn,
+    LimitsIn,
     PortraitIn,
+    ProviderAccountPatch,
     SynthesizeIn,
     TurnaroundIn,
     VoiceCastIn,
@@ -44,7 +47,8 @@ STYLE_PRESETS_UA = {
 }
 
 JOB_STATUS_UA = {"queued": "у черзі", "running": "виконується", "done": "готово",
-                 "failed": "помилка"}
+                 "failed": "помилка", "needs_confirmation": "потрібне підтвердження витрат",
+                 "cancelled": "скасовано"}
 JOB_KIND_UA = {"script.generate": "Генерація сценарію", "shotlist.generate": "Розбивка на шоти",
                "script.age_check": "Перевірка вікової придатності",
                "voice.synthesize_episode": "Озвучка серії", "voice.synthesize_line": "Озвучка репліки",
@@ -489,3 +493,75 @@ async def animatic_approve_ui(episode_id: int, request: Request,
     except HTTPException as e:
         return _render(request, "_job.html", {"job": None, "error": e.detail})
     return Response(headers={"HX-Refresh": "true"})
+
+
+# --- Spec 010: бюджет, налаштування, ліцензії ----------------------------------------
+
+@router.get("/budget")
+async def budget_page(request: Request, month: str | None = None,
+                      db: AsyncSession = Depends(get_session)):
+    if month and not (len(month) == 7 and month[4] == "-"):
+        month = None
+    summary = await ledger_api.budget_summary(month, db)
+    series_titles = dict((await db.execute(select(Series.id, Series.title))).all())
+    return _render(request, "budget.html", {
+        "s": summary, "series_titles": series_titles,
+        "multipliers": await ledger_api.take_multipliers(db),
+        "pending": await ledger_api.list_jobs("needs_confirmation", 50, db),
+    })
+
+
+@router.post("/budget/limits")
+async def limits_ui(monthly_limit_usd: str = Form(...), episode_limit_usd: str = Form(...),
+                    db: AsyncSession = Depends(get_session)):
+    try:
+        data = LimitsIn(monthly_limit_usd=float(monthly_limit_usd.replace(",", ".")),
+                        episode_limit_usd=float(episode_limit_usd.replace(",", ".")))
+    except ValueError as e:
+        raise HTTPException(422, "Ліміт — невід'ємне число") from e
+    await ledger_api.set_limits(data, db)
+    return Response(headers={"HX-Refresh": "true"})
+
+
+@router.post("/jobs/{job_id}/confirm")
+async def confirm_ui(job_id: int, request: Request, db: AsyncSession = Depends(get_session),
+                     runner: jobs.JobRunner = Depends(jobs.get_runner)):
+    return await _job_or_error(request, ledger_api.confirm_job(job_id, db, runner))
+
+
+@router.post("/jobs/{job_id}/cancel")
+async def cancel_ui(job_id: int, request: Request, db: AsyncSession = Depends(get_session)):
+    return await _job_or_error(request, ledger_api.cancel_job(job_id, db))
+
+
+@router.get("/settings")
+async def settings_page(request: Request, db: AsyncSession = Depends(get_session)):
+    from app.providers import registry
+
+    kinds = {k: registry.available(k) for k in ("llm", "tts", "image", "video")}
+    return _render(request, "settings.html", {
+        "accounts": await ledger_api.list_accounts(db), "available": kinds,
+        "models": await assets_api.image_models(),
+    })
+
+
+@router.post("/provider-accounts/{account_id}")
+async def account_ui(account_id: int, plan: str = Form(""), commercial_ok: str = Form(""),
+                     territory_restrictions: str = Form(""), notes: str = Form(""),
+                     db: AsyncSession = Depends(get_session)):
+    terr = [t.strip().upper() for t in territory_restrictions.replace(";", ",").split(",")
+            if t.strip()]
+    await ledger_api.patch_account(account_id, ProviderAccountPatch(
+        plan=plan.strip(), commercial_ok=bool(commercial_ok), territory_restrictions=terr,
+        notes=notes), db)
+    return Response(headers={"HX-Refresh": "true"})
+
+
+@router.get("/episodes/{episode_id}/ledger")
+async def episode_ledger_page(episode_id: int, request: Request,
+                              db: AsyncSession = Depends(get_session)):
+    ep = await _episode_or_404(db, episode_id)
+    return _render(request, "episode_ledger.html", {
+        "ep": ep, "b": await ledger_api.episode_budget(episode_id, db),
+        "lic": await ledger_api.license_check(episode_id, db),
+    })

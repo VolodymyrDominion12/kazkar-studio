@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Бюджет — Казкар Студія{% endblock %}
+{% block content %}
+  <div class="crumbs"><a href="/">Проєкти</a> / Бюджет</div>
+  <h2>💰 Бюджет за {{ s.month }}</h2>
+  <form method="get" action="/budget" style="margin:0 0 12px">
+    <input type="month" name="month" value="{{ s.month }}"><button class="ghost">Показати</button>
+  </form>
+
+  {% set pct = (s.spent_usd / s.monthly_limit_usd * 100) if s.monthly_limit_usd else 0 %}
+  <section class="card">
+    <div class="totals">
+      <div><b>${{ '%.2f'|format(s.spent_usd) }}</b><span class="meta">витрачено з ${{ '%.2f'|format(s.monthly_limit_usd) }}</span></div>
+      <div><b class="{{ 'err' if s.remaining_usd < 0 }}">${{ '%.2f'|format(s.remaining_usd) }}</b><span class="meta">лишилось цього місяця</span></div>
+      <div><b>${{ '%.2f'|format(s.episode_limit_usd) }}</b><span class="meta">ліміт на серію</span></div>
+    </div>
+    <div class="bar"><span style="width:{{ [pct, 100]|min }}%" class="{{ 'over' if pct >= 100 else ('warn' if pct >= 80 else '') }}"></span></div>
+    <form hx-post="/budget/limits" hx-swap="none" style="margin-top:12px; align-items:center">
+      <label class="meta">Місячний ліміт $ <input name="monthly_limit_usd" value="{{ s.monthly_limit_usd }}" style="width:90px"></label>
+      <label class="meta">Ліміт серії $ <input name="episode_limit_usd" value="{{ s.episode_limit_usd }}" style="width:90px"></label>
+      <button class="ghost">Зберегти ліміти</button>
+    </form>
+    <p class="meta">Задача, яка за прогнозом перевищить ліміт, не стартує, доки ви не підтвердите витрату (FR-010-04).</p>
+  </section>
+
+  {% if pending %}
+  <section class="card">
+    <h3>✋ Чекають підтвердження витрат</h3>
+    {% for job in pending %}{% include "_job.html" %}{% endfor %}
+  </section>
+  {% endif %}
+
+  <section class="card">
+    <h3>За провайдерами</h3>
+    {% if s.by_provider %}
+    <table class="plain">
+      <tr><th>Провайдер</th><th>Викликів</th><th>$</th></tr>
+      {% for p in s.by_provider %}<tr><td>{{ p.provider }}</td><td>{{ p.calls }}</td><td>{{ '%.4f'|format(p.usd) }}</td></tr>{% endfor %}
+    </table>
+    {% else %}<p class="meta">Цього місяця витрат ще не було.</p>{% endif %}
+  </section>
+
+  <section class="card">
+    <h3>Серії · вартість готової хвилини</h3>
+    <table class="plain">
+      <tr><th>Серіал</th><th>Серія</th><th>Витрачено</th><th>Хронометраж</th><th>$ / хв</th></tr>
+      {% for e in s.episodes %}
+      <tr>
+        <td>{{ series_titles.get(e.series_id, '') }}</td>
+        <td><a href="/episodes/{{ e.episode_id }}/ledger">{{ e.number }}. {{ e.title }}</a></td>
+        <td class="{{ 'err' if e.spent_usd > e.limit_usd }}">${{ '%.2f'|format(e.spent_usd) }}</td>
+        <td>{{ e.duration_s }} с</td>
+        <td>{{ ('$%.2f'|format(e.cost_per_minute_usd)) if e.cost_per_minute_usd is not none else '—' }}</td>
+      </tr>
+      {% else %}<tr><td colspan="5" class="meta">Серій ще немає.</td></tr>{% endfor %}
+    </table>
+    <p class="meta">Орієнтир «золотого оптимуму» з дослідження: $3.50–8.00 за готову хвилину. Витрати на біблію серіалу (портрети, розгортки) не належать жодній серії й рахуються лише в місячному бюджеті.</p>
+  </section>
+
+  <section class="card">
+    <h3>Множник дублів (FR-010-05)</h3>
+    {% for domain, title in [('frames', 'Кадри сторіборду'), ('voice', 'Озвучка')] %}
+      <p><b>{{ title }}:</b>
+      {% for model, m in multipliers.get(domain, {}).items() %}{{ model }} × {{ m }}{% if not loop.last %}, {% endif %}{% else %}<span class="meta">ще немає даних</span>{% endfor %}</p>
+    {% endfor %}
+    <p class="meta">Скільки дублів у середньому йде на один обраний. Для відео (spec 006) прогноз бере історію моделі або × 2.0.</p>
+  </section>
+  <style>
+    .bar { height:10px; background:#eee; border-radius:6px; overflow:hidden; margin-top:12px; }
+    .bar span { display:block; height:100%; background:var(--ok); }
+    .bar span.warn { background:var(--draft); } .bar span.over { background:var(--err); }
+    table.plain { border-collapse:collapse; width:100%; font-size:14px; }
+    table.plain th { text-align:left; color:var(--muted); font-weight:500; border-bottom:1px solid var(--line); padding:6px; }
+    table.plain td { border-bottom:1px solid var(--line); padding:6px; }
+    .confirm { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:6px; }
+  </style>
+{% endblock %}

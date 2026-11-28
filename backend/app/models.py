@@ -287,6 +287,8 @@ class Provenance(Base):
     shot_id: Mapped[int | None] = mapped_column(
         ForeignKey("shots.id", ondelete="SET NULL"), nullable=True
     )
+    plan: Mapped[str] = mapped_column(String(50), default="")  # FR-010-02: тариф
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class CostEntry(Base):
@@ -300,6 +302,9 @@ class CostEntry(Base):
     )
     job_id: Mapped[int | None] = mapped_column(
         ForeignKey("jobs.id", ondelete="SET NULL"), nullable=True
+    )
+    asset_id: Mapped[int | None] = mapped_column(
+        ForeignKey("assets.id", ondelete="SET NULL"), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -319,3 +324,26 @@ class Job(Base):
         ForeignKey("episodes.id", ondelete="CASCADE"), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ProviderAccount(Base):
+    """FR-010-06: тариф і ліцензійний статус сервісу (початкові дані — docs/PROVIDERS.md)."""
+
+    __tablename__ = "provider_accounts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    provider: Mapped[str] = mapped_column(String(50), unique=True)  # ключ у Provenance.provider
+    title: Mapped[str] = mapped_column(String(100), default="")
+    kind: Mapped[str] = mapped_column(String(20), default="")  # llm | tts | image | video | music
+    plan: Mapped[str] = mapped_column(String(50), default="")
+    commercial_ok: Mapped[bool] = mapped_column(Boolean, default=False)
+    territory_restrictions: Mapped[list] = mapped_column(JSON, default=list)
+    notes: Mapped[str] = mapped_column(Text, default="")
+
+
+class BudgetSettings(Base):
+    """FR-010-04: ліміти витрат (один рядок, id=1)."""
+
+    __tablename__ = "budget_settings"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    monthly_limit_usd: Mapped[float] = mapped_column(Float, default=40.0)
+    episode_limit_usd: Mapped[float] = mapped_column(Float, default=15.0)

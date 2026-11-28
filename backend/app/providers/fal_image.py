@@ -104,5 +104,5 @@ class FalImage:
             model=model, seed=out.get("seed", seed), cost_usd=cost, license=lic,
             commercial_ok=commercial,
             params={"aspect": aspect, "refs": len(refs), "width": img.get("width"),
-                    "height": img.get("height")},
+                    "height": img.get("height"), "negative_prompt": negative},
         )

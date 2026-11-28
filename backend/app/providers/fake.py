@@ -102,7 +102,8 @@ class FakeImage:
         return ProviderResult(
             data=png(w, h, seed), mime="image/png", provider=self.name, model="fake-gradient",
             seed=seed, license="test", commercial_ok=True,
-            params={"aspect": aspect, "refs": len(refs or [])},
+            params={"aspect": aspect, "refs": len(refs or []),
+                    "negative_prompt": opts.get("negative_prompt", "")},
         )
 
 

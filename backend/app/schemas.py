@@ -364,3 +364,47 @@ class AnimaticStatusOut(BaseModel):
     can_approve: bool
     problem: str | None
     render: RenderOut | None
+
+
+# --- Spec 010: бюджет, журнал, ліцензії ---------------------------------------------
+
+class LimitsIn(BaseModel):
+    monthly_limit_usd: float = Field(ge=0, le=100_000)
+    episode_limit_usd: float = Field(ge=0, le=100_000)
+
+
+class ProviderAccountOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    provider: str
+    title: str
+    kind: str
+    plan: str
+    commercial_ok: bool
+    territory_restrictions: list[str]
+    notes: str
+
+
+class ProviderAccountPatch(BaseModel):
+    plan: str | None = Field(default=None, max_length=50)
+    commercial_ok: bool | None = None
+    territory_restrictions: list[Annotated[str, Field(max_length=10)]] | None = None
+    notes: str | None = None
+
+
+class LicenseIssueOut(BaseModel):
+    asset_id: int
+    kind: str
+    provider: str
+    model: str
+    license: str
+    shot_code: str
+    severity: Literal["error", "warning"]
+    reason: str
+
+
+class LicenseCheckOut(BaseModel):
+    ok: bool
+    errors: int
+    warnings: int
+    issues: list[LicenseIssueOut]
